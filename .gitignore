@@ -1,0 +1,18 @@
+# 金鑰 —— 絕對不能上傳
+.env
+
+# Python 產生的暫存檔
+__pycache__/
+*.pyc
+*.tmp
+
+# 失敗紀錄(每個人電腦上不同)
+data/failed/
+
+# 個人編輯器設定(裡面有本機 Python 路徑)
+.vscode/
+
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+DerivedData/

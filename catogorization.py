@@ -1,0 +1,579 @@
+"""
+MVP 02 - AI-Assisted Categorization
+====================================
+
+流程(處理前 / 處理後資料分開存放):
+
+    data/raw/posts/*.json        <- 黃子瑄 匯入的原始貼文(本程式只讀、不修改)
+            │
+            ▼  1. Claude 讀標題 / 內文 / hashtag / 地點標籤
+            │     → 結構化 JSON:店名、分店、地區、分類(固定清單)、標籤、信心分數、依據
+            ▼  2. 用店名 + 地址線索查 Google Places 取得「真實」座標
+            │     (座標不讓 AI 猜,AI 只負責找店名;座標交給地圖 API)
+            ▼  3. 交叉比對(店名相似度、行政區是否吻合)→ 決定是否需要人工確認
+            │
+    data/processed/places/*.json <- 處理完成的結果(給 App / 資料庫用)
+    data/failed/*.json           <- 呼叫失敗的貼文(下次執行會自動重試)
+
+使用方式:
+    py catogorization.py                 # 處理 data/raw/posts 裡所有還沒處理過的貼文
+    py catogorization.py --force         # 全部重新處理
+    py catogorization.py --file xxx.json # 只處理一篇
+    py catogorization.py --mock          # 強制用「規則模式」(不呼叫 AI、免費)
+
+規則模式(假資料模式):
+    沒有設定 ANTHROPIC_API_KEY 時會自動使用。不呼叫 AI,改用地點標籤 / hashtag /
+    關鍵字來猜店名與分類,輸出格式和 AI 模式完全一樣,方便組員先串接 App 與後端。
+    準確度比 AI 差,之後填入金鑰就會自動切換回 AI。
+
+給 FastAPI 後端呼叫:
+    from catogorization import process_post
+    result = process_post(post_dict)
+
+環境變數:
+    ANTHROPIC_API_KEY     (必要)
+    GOOGLE_MAPS_API_KEY   (建議;沒有的話改用 OpenStreetMap Nominatim,精準度較差)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Literal
+
+import anthropic
+import requests
+from pydantic import BaseModel, ValidationError
+
+try:  # 可選:支援 .env 檔
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
+# ---------------------------------------------------------------------------
+# 設定
+# ---------------------------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent
+RAW_DIR = BASE_DIR / "data" / "raw" / "posts"          # 處理前
+PROCESSED_DIR = BASE_DIR / "data" / "processed" / "places"  # 處理後
+FAILED_DIR = BASE_DIR / "data" / "failed"              # 失敗
+
+MODEL = "claude-opus-5-5"
+
+# 固定分類清單 —— AI 只能從這裡選(對應 App 畫面上的分類按鈕)
+CATEGORIES = ["咖啡廳", "餐廳", "拍照景點", "逛街購物", "戶外自然", "其他"]
+
+# 低於這個分數就標記「需要使用者確認」,交給更正介面
+REVIEW_THRESHOLD = 0.7
+
+# ---------------------------------------------------------------------------
+# 1. AI 擷取:Prompt + JSON Schema
+# ---------------------------------------------------------------------------
+
+SYSTEM_PROMPT = f"""你是一個「社群貼文地點擷取器」,服務對象是想收藏景點的台灣大學生。
+你會收到一篇 Instagram / Threads / Facebook 等社群貼文的標題、內文、hashtag,以及(可能有的)貼文地點標籤。
+你的任務是找出貼文中「實際介紹、可以去的店家或景點」,並分類。
+
+規則:
+1. 只擷取貼文真的在介紹的店家/景點。不要擷取順帶一提的品牌、作者帳號、連鎖品牌總稱(除非貼文明確指某間分店)。
+2. 店名用貼文中出現的正式名稱(保留原文,如「好滴咖啡 Drip Cafe」),不要自己翻譯或創造。
+   hashtag 常常就是店名(例:#好滴咖啡),地點標籤是最可靠的線索。
+3. 分店(例:「信義店」「中山店」)放 branch;沒有就填空字串。
+4. 地址:如果貼文有寫完整或部分地址,原文複製到 address_hint;沒有就填空字串。絕對不要猜地址。
+5. city / district 只填貼文或地址有明確依據的(例:「台北市」「信義區」);沒依據就填空字串。
+6. category 只能從這個清單選一個:{"、".join(CATEGORIES)}。
+   - 以咖啡、甜點、下午茶為主 → 咖啡廳
+   - 正餐、小吃、酒吧 → 餐廳
+   - 以拍照打卡為主要目的(牆面、裝置藝術、夜景點)→ 拍照景點
+   - 商店、市集、選物店、百貨 → 逛街購物
+   - 步道、公園、海邊、山 → 戶外自然
+   - 都不符合 → 其他
+7. tags:3~5 個簡短中文標籤,描述特色(例:「不限時」「插座」「寵物友善」「早午餐」「夜景」),只用貼文有提到的。
+8. confidence(0~1):你對「店名正確且這是一個真實可去的地點」的把握。
+   有地點標籤或完整地址 → 0.9 以上;只有 hashtag 或內文提到店名 → 0.6~0.85;只是推測 → 0.5 以下。
+9. evidence:從貼文中原文引用一小段支持這個店名的文字(給使用者確認時參考)。
+10. 如果貼文完全沒有可擷取的地點(純心情文、廣告),回傳空的 places 陣列。
+"""
+
+EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "places": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "branch": {"type": "string"},
+                    "city": {"type": "string"},
+                    "district": {"type": "string"},
+                    "address_hint": {"type": "string"},
+                    "category": {"type": "string", "enum": CATEGORIES},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "confidence": {"type": "number"},
+                    "evidence": {"type": "string"},
+                },
+                "required": [
+                    "name", "branch", "city", "district", "address_hint",
+                    "category", "tags", "confidence", "evidence",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["places"],
+    "additionalProperties": False,
+}
+
+
+class ExtractedPlace(BaseModel):
+    name: str
+    branch: str
+    city: str
+    district: str
+    address_hint: str
+    category: Literal["咖啡廳", "餐廳", "拍照景點", "逛街購物", "戶外自然", "其他"]
+    tags: list[str]
+    confidence: float
+    evidence: str
+
+
+class Extraction(BaseModel):
+    places: list[ExtractedPlace]
+
+
+class ExtractionError(Exception):
+    pass
+
+
+_client: anthropic.Anthropic | None = None
+
+
+def get_client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        _client = anthropic.Anthropic()  # 讀 ANTHROPIC_API_KEY
+    return _client
+
+
+def build_post_text(post: dict) -> str:
+    """把原始貼文整理成給 AI 讀的文字。欄位名稱盡量寬鬆,配合匯入端的格式。"""
+    title = post.get("title") or ""
+    caption = post.get("caption") or post.get("text") or post.get("content") or ""
+    hashtags = post.get("hashtags") or []
+    if isinstance(hashtags, str):
+        hashtags = hashtags.split()
+    location_tag = post.get("location_tag") or post.get("location") or ""
+    platform = post.get("platform") or post.get("source") or ""
+
+    parts = [
+        f"平台:{platform}" if platform else "",
+        f"地點標籤:{location_tag}" if location_tag else "地點標籤:(無)",
+        f"標題:{title}" if title else "",
+        f"內文:\n{caption}" if caption else "",
+        f"Hashtags:{' '.join('#' + h.lstrip('#') for h in hashtags)}" if hashtags else "",
+    ]
+    return "\n".join(p for p in parts if p)
+
+
+def extract_places(post: dict) -> Extraction:
+    """呼叫 Claude,回傳結構化的地點清單。"""
+    post_text = build_post_text(post)
+    if not post_text.strip():
+        return Extraction(places=[])
+
+    response = get_client().beta.messages.create(
+        model=MODEL,
+        max_tokens=16000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": f"<post>\n{post_text}\n</post>"}],
+        output_config={
+            "effort": "medium",
+            "format": {"type": "json_schema", "schema": EXTRACTION_SCHEMA},
+        },
+        # 模型拒答時自動改用其他模型重跑
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+    )
+
+    if response.stop_reason == "refusal":
+        raise ExtractionError(f"模型拒絕處理:{response.stop_details}")
+    if response.stop_reason == "max_tokens":
+        raise ExtractionError("輸出被截斷(max_tokens)")
+
+    text = next((b.text for b in response.content if b.type == "text"), None)
+    if text is None:
+        raise ExtractionError("回應中沒有文字內容")
+    try:
+        return Extraction.model_validate_json(text)
+    except ValidationError as e:
+        raise ExtractionError(f"JSON 格式不符:{e}") from e
+
+
+# ---------------------------------------------------------------------------
+# 1b. 規則模式:不用 AI、免費(沒有金鑰時使用)
+# ---------------------------------------------------------------------------
+
+# 分類關鍵字:出現越多次,越可能是那個分類
+CATEGORY_KEYWORDS = {
+    "咖啡廳": ["咖啡", "cafe", "café", "coffee", "拿鐵", "手沖", "甜點", "下午茶", "蛋糕", "不限時"],
+    "餐廳": ["餐廳", "美食", "好吃", "義大利麵", "拉麵", "火鍋", "燒肉", "早午餐", "小吃", "酒吧", "bistro", "restaurant", "osteria"],
+    "拍照景點": ["拍照", "打卡", "網美", "夜景", "裝置藝術", "ig景點", "好拍"],
+    "逛街購物": ["選物", "市集", "商店", "百貨", "購物", "逛街", "古著", "文創"],
+    "戶外自然": ["步道", "登山", "爬山", "公園", "海邊", "沙灘", "露營", "瀑布", "森林", "湖"],
+}
+
+# 特色標籤:貼文有提到就加上
+TAG_KEYWORDS = [
+    "不限時", "插座", "寵物友善", "早午餐", "夜景", "甜點", "手沖", "景觀", "平價",
+    "約會", "讀書", "宵夜", "親子", "免費", "日出", "夕陽",
+]
+
+# 這些 hashtag 是「泛用標籤」,不是店名
+GENERIC_HASHTAG_WORDS = [
+    "美食", "咖啡廳", "推薦", "打卡", "景點", "探店", "日常", "旅遊", "週末", "必吃",
+    "必去", "台北", "新北", "台中", "台南", "高雄", "台灣", "instagood", "food", "travel",
+]
+
+ADDRESS_RE = re.compile(
+    r"(?:[一-鿿]{2}[市縣])?(?:[一-鿿]{1,3}[區鄉鎮])?"
+    r"[一-鿿]{1,6}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?"
+    r"(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?"
+)
+CITY_RE = re.compile(r"([一-鿿]{2}[市縣])")
+DISTRICT_RE = re.compile(r"(?:[市縣])?([一-鿿]{1,2}區)")
+
+
+def _is_generic_hashtag(tag: str) -> bool:
+    t = tag.lower()
+    return any(w in t for w in GENERIC_HASHTAG_WORDS) or t.endswith(("區", "市", "縣"))
+
+
+def extract_places_rules(post: dict) -> Extraction:
+    """不呼叫 AI,用規則猜一個地點。只抓得到「主要」的那一間。"""
+    text = build_post_text(post)
+    caption = post.get("caption") or post.get("text") or post.get("content") or ""
+    hashtags = post.get("hashtags") or []
+    if isinstance(hashtags, str):
+        hashtags = hashtags.split()
+    hashtags = [h.lstrip("#") for h in hashtags]
+    location_tag = (post.get("location_tag") or post.get("location") or "").strip()
+
+    # 店名:地點標籤 > 非泛用的 hashtag
+    if location_tag:
+        name, confidence, evidence = location_tag, 0.8, f"地點標籤:{location_tag}"
+    else:
+        candidates = [h for h in hashtags if not _is_generic_hashtag(h)]
+        if not candidates:
+            return Extraction(places=[])
+        name, confidence, evidence = candidates[0], 0.55, f"#{candidates[0]}"
+
+    # 分店:店名後面緊接的「XX店」
+    branch = ""
+    m = re.search(re.escape(name) + r"\s*([一-鿿]{1,4}店)", caption)
+    if m:
+        branch = m.group(1)
+
+    # 地址 / 城市 / 行政區
+    addr_match = ADDRESS_RE.search(caption)
+    address_hint = addr_match.group(0) if addr_match else ""
+    city_match = CITY_RE.search(address_hint or caption)
+    district_match = DISTRICT_RE.search(address_hint or caption)
+
+    # 分類:數關鍵字
+    lower = text.lower()
+    scores = {cat: sum(lower.count(k.lower()) for k in kws) for cat, kws in CATEGORY_KEYWORDS.items()}
+    best = max(scores, key=scores.get)
+    category = best if scores[best] > 0 else "其他"
+
+    tags = [t for t in TAG_KEYWORDS if t in text][:5]
+
+    return Extraction(places=[ExtractedPlace(
+        name=name,
+        branch=branch,
+        city=city_match.group(1) if city_match else "",
+        district=district_match.group(1) if district_match else "",
+        address_hint=address_hint,
+        category=category,
+        tags=tags,
+        confidence=confidence,
+        evidence=evidence,
+    )])
+
+
+# 由 main() 的 --mock 設定;沒有金鑰時也會自動使用規則模式
+FORCE_MOCK = False
+
+
+def use_mock() -> bool:
+    return FORCE_MOCK or not os.environ.get("ANTHROPIC_API_KEY")
+
+
+# ---------------------------------------------------------------------------
+# 2. 座標:地圖 API(不讓 AI 猜座標)
+# ---------------------------------------------------------------------------
+
+def geocode_google(query: str, api_key: str) -> dict | None:
+    """Google Places API (New) Text Search。"""
+    resp = requests.post(
+        "https://places.googleapis.com/v1/places:searchText",
+        headers={
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": api_key,
+            "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location",
+        },
+        json={"textQuery": query, "languageCode": "zh-TW", "regionCode": "TW", "pageSize": 1},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    places = resp.json().get("places") or []
+    if not places:
+        return None
+    p = places[0]
+    return {
+        "provider": "google",
+        "place_id": p.get("id"),
+        "matched_name": (p.get("displayName") or {}).get("text", ""),
+        "formatted_address": p.get("formattedAddress", ""),
+        "lat": p["location"]["latitude"],
+        "lng": p["location"]["longitude"],
+    }
+
+
+_last_nominatim_call = 0.0
+
+
+def geocode_nominatim(query: str) -> dict | None:
+    """備案:OpenStreetMap Nominatim(免金鑰,但每秒最多 1 次、小店常查不到)。"""
+    global _last_nominatim_call
+    wait = 1.1 - (time.time() - _last_nominatim_call)
+    if wait > 0:
+        time.sleep(wait)
+    _last_nominatim_call = time.time()
+
+    resp = requests.get(
+        "https://nominatim.openstreetmap.org/search",
+        params={"q": query, "format": "jsonv2", "limit": 1, "countrycodes": "tw", "accept-language": "zh-TW"},
+        headers={"User-Agent": "place-categorizer-student-project/0.1"},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    results = resp.json()
+    if not results:
+        return None
+    r = results[0]
+    return {
+        "provider": "nominatim",
+        "place_id": f"osm:{r.get('osm_type')}/{r.get('osm_id')}",
+        "matched_name": r.get("name", ""),
+        "formatted_address": r.get("display_name", ""),
+        "lat": float(r["lat"]),
+        "lng": float(r["lon"]),
+    }
+
+
+def _geocode_queries(place: ExtractedPlace) -> list[str]:
+    """由精準到寬鬆的查詢字串;前面的查不到就試下一個。"""
+    area = place.city + place.district
+    queries = [
+        f"{place.name} {place.address_hint}" if place.address_hint else "",
+        " ".join(x for x in [place.name, place.branch, area] if x),
+        f"{place.name} {area}" if area else "",
+        place.name,
+        place.address_hint,  # 最後手段:只用地址(只能定位到路段,會被標記為需確認)
+    ]
+    seen, result = set(), []
+    for q in queries:
+        q = q.strip()
+        if q and q not in seen:
+            seen.add(q)
+            result.append(q)
+    return result
+
+
+def geocode(place: ExtractedPlace) -> dict | None:
+    google_key = os.environ.get("GOOGLE_MAPS_API_KEY")
+    for query in _geocode_queries(place):
+        try:
+            geo = geocode_google(query, google_key) if google_key else geocode_nominatim(query)
+        except requests.RequestException as e:
+            print(f"  [geocode] 查詢失敗:{query} ({e})", file=sys.stderr)
+            continue
+        if geo:
+            geo["query"] = query
+            return geo
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 3. 交叉比對 + 組成最終結果
+# ---------------------------------------------------------------------------
+
+def _normalize(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def name_similarity(a: str, b: str) -> float:
+    a, b = _normalize(a), _normalize(b)
+    if not a or not b:
+        return 0.0
+    if a in b or b in a:
+        return 1.0
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def verify_place(place: ExtractedPlace, geo: dict | None) -> dict:
+    ai_conf = max(0.0, min(1.0, place.confidence))
+    reasons: list[str] = []
+
+    if geo is None:
+        final_conf = ai_conf * 0.5
+        reasons.append("地圖上找不到這個地點")
+        match = 0.0
+    else:
+        match = name_similarity(place.name, geo["matched_name"])
+        final_conf = ai_conf * (0.6 + 0.4 * match)
+        if match < 0.5:
+            reasons.append(f"地圖結果名稱「{geo['matched_name']}」與擷取的店名不太一致")
+        if place.district and place.district not in geo["formatted_address"]:
+            final_conf *= 0.8
+            reasons.append(f"地圖地址不在貼文提到的「{place.district}」")
+
+    if ai_conf < REVIEW_THRESHOLD:
+        reasons.append("店名的把握度較低")
+
+    final_conf = round(final_conf, 2)
+    needs_review = final_conf < REVIEW_THRESHOLD or bool(reasons)
+
+    return {
+        "name": place.name,
+        "branch": place.branch or None,
+        "category": place.category,
+        "tags": place.tags[:5],
+        "region": {"city": place.city or None, "district": place.district or None},
+        "address_hint": place.address_hint or None,
+        "evidence": place.evidence,
+        "location": None if geo is None else {
+            "lat": geo["lat"],
+            "lng": geo["lng"],
+            "formatted_address": geo["formatted_address"],
+            "place_id": geo["place_id"],
+            "provider": geo["provider"],
+            "matched_name": geo["matched_name"],
+            "name_match": round(match, 2),
+            "query": geo.get("query"),
+        },
+        "ai_confidence": round(ai_conf, 2),
+        "confidence": final_conf,
+        "needs_review": needs_review,
+        "review_reasons": reasons,
+    }
+
+
+def process_post(post: dict) -> dict:
+    """處理一篇貼文 → 回傳處理後的資料(不寫檔)。FastAPI 可以直接呼叫這個。"""
+    mock = use_mock()
+    extraction = extract_places_rules(post) if mock else extract_places(post)
+    places = [verify_place(p, geocode(p)) for p in extraction.places]
+
+    if not places:
+        status = "no_place"
+    elif any(p["needs_review"] for p in places):
+        status = "needs_review"
+    else:
+        status = "ok"
+
+    return {
+        "post_id": str(post.get("id") or post.get("post_id") or ""),
+        "source_url": post.get("url"),
+        "platform": post.get("platform") or post.get("source"),
+        "status": status,
+        "places": places,
+        "extractor": "rules" if mock else "ai",
+        "model": None if mock else MODEL,
+        "processed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 批次處理:raw → processed / failed
+# ---------------------------------------------------------------------------
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def process_file(raw_path: Path, force: bool = False) -> str:
+    out_path = PROCESSED_DIR / raw_path.name
+    fail_path = FAILED_DIR / raw_path.name
+
+    if out_path.exists() and not force:
+        return "skipped"
+
+    try:
+        # utf-8-sig:相容 Windows 記事本存檔時加的 BOM
+        post = json.loads(raw_path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as e:
+        print(f"  {raw_path.name} 不是合法的 JSON(檢查逗號/引號):{e}", file=sys.stderr)
+        return "invalid_json"
+    post.setdefault("id", raw_path.stem)
+
+    try:
+        result = process_post(post)
+    except (anthropic.APIError, ExtractionError) as e:
+        _write_json(fail_path, {
+            "post_id": post["id"],
+            "raw_file": str(raw_path.relative_to(BASE_DIR)),
+            "error": f"{type(e).__name__}: {e}",
+            "failed_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return "failed"
+
+    result["raw_file"] = str(raw_path.relative_to(BASE_DIR))
+    _write_json(out_path, result)
+    if fail_path.exists():
+        fail_path.unlink()  # 之前失敗、這次成功 → 清掉失敗紀錄
+    return result["status"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="AI-assisted place categorization")
+    parser.add_argument("--file", type=Path, help="只處理指定的原始貼文 JSON")
+    parser.add_argument("--force", action="store_true", help="已處理過的也重新處理")
+    parser.add_argument("--mock", action="store_true", help="不呼叫 AI,用規則模式(免費)")
+    args = parser.parse_args()
+
+    global FORCE_MOCK
+    FORCE_MOCK = args.mock
+    if use_mock():
+        print("※ 規則模式(沒有使用 AI):準確度較低,填入 ANTHROPIC_API_KEY 後會自動改用 AI\n")
+
+    files = [args.file] if args.file else sorted(RAW_DIR.glob("*.json"))
+    if not files:
+        print(f"{RAW_DIR} 裡沒有貼文")
+        return
+
+    counts: dict[str, int] = {}
+    for f in files:
+        status = process_file(f, force=args.force)
+        counts[status] = counts.get(status, 0) + 1
+        print(f"{f.name:40s} {status}")
+
+    print("\n統計:", ", ".join(f"{k}={v}" for k, v in counts.items()))
+
+
+if __name__ == "__main__":
+    main()

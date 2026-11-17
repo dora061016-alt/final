@@ -1,0 +1,45 @@
+{
+  "post_id": "sample_001",
+  "source_url": "https://www.instagram.com/p/EXAMPLE/",
+  "platform": "instagram",
+  "status": "needs_review",
+  "places": [
+    {
+      "name": "好滴咖啡 Drip Cafe",
+      "branch": "信義店",
+      "category": "咖啡廳",
+      "tags": [
+        "不限時",
+        "插座",
+        "手沖",
+        "讀書"
+      ],
+      "region": {
+        "city": "台北市",
+        "district": "信義區"
+      },
+      "address_hint": "台北市信義區忠孝東路五段",
+      "evidence": "地點標籤:好滴咖啡 Drip Cafe",
+      "location": {
+        "lat": 25.0410163,
+        "lng": 121.5672683,
+        "formatted_address": "忠孝東路五段, 興雅里, 信義區, 興雅, 臺北市, 110419, 臺灣",
+        "place_id": "osm:way/222747663",
+        "provider": "nominatim",
+        "matched_name": "忠孝東路五段",
+        "name_match": 0.0,
+        "query": "台北市信義區忠孝東路五段"
+      },
+      "ai_confidence": 0.8,
+      "confidence": 0.48,
+      "needs_review": true,
+      "review_reasons": [
+        "地圖結果名稱「忠孝東路五段」與擷取的店名不太一致"
+      ]
+    }
+  ],
+  "extractor": "rules",
+  "model": null,
+  "processed_at": "2026-11-17T10:39:30.641763+00:00",
+  "raw_file": "data\\raw\\posts\\sample_001.json"
+}

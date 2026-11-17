@@ -1,0 +1,43 @@
+{
+  "post_id": "sample_002",
+  "source_url": "https://www.instagram.com/p/EXAMPLE2/",
+  "platform": "instagram",
+  "status": "needs_review",
+  "places": [
+    {
+      "name": "象山步道",
+      "branch": null,
+      "category": "拍照景點",
+      "tags": [
+        "夜景",
+        "夕陽"
+      ],
+      "region": {
+        "city": "台北市",
+        "district": "信義區"
+      },
+      "address_hint": "台北市信義區信義路五段150巷",
+      "evidence": "#象山步道",
+      "location": {
+        "lat": 25.032398,
+        "lng": 121.5760939,
+        "formatted_address": "象山步道顏氏家廟登山口 (日間), 象山親山步道 (顏子廟登山口) (日間), 松友里, 信義區, 信義商圈, 臺北市, 11080, 臺灣",
+        "place_id": "osm:node/12409669681",
+        "provider": "nominatim",
+        "matched_name": "象山步道顏氏家廟登山口 (日間)",
+        "name_match": 1.0,
+        "query": "象山步道 台北市信義區"
+      },
+      "ai_confidence": 0.55,
+      "confidence": 0.55,
+      "needs_review": true,
+      "review_reasons": [
+        "店名的把握度較低"
+      ]
+    }
+  ],
+  "extractor": "rules",
+  "model": null,
+  "processed_at": "2026-11-17T10:39:32.715638+00:00",
+  "raw_file": "data\\raw\\posts\\sample_002.json"
+}
