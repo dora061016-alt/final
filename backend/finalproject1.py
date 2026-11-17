@@ -1,0 +1,652 @@
+"""
+Group 15 Final Project - 資料分享匯入與儲存（後端）
+接收 iOS Share Extension 分享過來的資料，存進 SQLite，
+並提供 API 給 AI 分類（趙孔瑞屏）與路線規劃（趙悅廷）使用。
+
+啟動方式：
+    pip3 install --user -r requirements.txt
+    python3 -m uvicorn finalproject1:app --reload --host 127.0.0.1 --port 8000
+    （只接受本機連線，模擬器測試用這個就好。
+      要讓真的 iPhone 或組員連進來才改成 --host 0.0.0.0，
+      但目前 API 沒有權限保護，同網路的人都能讀、改、刪資料，用完記得改回來）
+測試頁面：
+    http://127.0.0.1:8000/docs
+
+API 說明請看 API說明.md
+Share Extension（iPhone 端）的 Xcode 專案之後會放在 ../ios/
+
+資料結構：一篇貼文（shared_items）可以有多家店（places）
+
+資料流程：
+    1. POST /import 收到連結/文字，存成一篇貼文
+       - 一般連結（IG 等）：背景抓網頁標題、內文、縮圖 → page_title / page_description / image_url
+       - Google Maps 連結：背景直接解析，建立一家店
+    2. AI 讀內文，用 POST /items/{id}/places 把找到的店家（可以多家）寫回來
+       看不出店名則用 PATCH /items/{id} 標記 ai_status = failed
+    3. 每家店一寫入，後端自動查地址與經緯度 → address / lat / lng
+    4. AI 判斷失敗或地圖查不到 → GET /items?needs_input=true 會列出來，
+       讓使用者在 App 的修正畫面自己輸入店名
+
+地圖查詢服務：
+    有設定環境變數 GOOGLE_MAPS_API_KEY → 用 Google Places API
+    沒設定 → 用免費的 OpenStreetMap（Nominatim），小店可能查不到
+"""
+import html
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Annotated, List, Literal, Optional
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from pydantic import BaseModel, Field, StringConstraints
+
+app = FastAPI(title="Group 15 Import API")
+
+# 資料庫檔案放在這支程式旁邊
+DB = Path(__file__).with_name("places.db")
+
+USER_AGENT = "Group15-PlaceSaver/0.1 (NTHU student project)"  # 誠實表明是程式
+GOOGLE_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY")
+
+
+# ======================= 資料庫 =======================
+
+def get_conn():
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")  # 刪除貼文時，一起刪掉底下的店家
+    return conn
+
+
+# 舊版把店家資訊放在 shared_items（一篇貼文只能一家店），現在搬到 places
+LEGACY_PLACE_COLUMNS = (
+    "name", "area", "address", "category", "lat", "lng", "place_types", "geo_status",
+)
+
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS shared_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT,
+                text TEXT,
+                source_app TEXT,
+                page_title TEXT,        -- 網頁標題
+                page_description TEXT,  -- 網頁簡介，IG 的貼文內文在這裡
+                image_url TEXT,         -- 縮圖
+                ai_status TEXT,         -- AI 判斷結果：null 還沒判斷 / ok / failed / manual 使用者輸入
+                created_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL REFERENCES shared_items(id) ON DELETE CASCADE,
+                name TEXT,
+                area TEXT,         -- 區域線索，例如「中山區」
+                address TEXT,
+                category TEXT,
+                lat REAL,          -- 緯度
+                lng REAL,          -- 經度
+                place_types TEXT,  -- Google 回傳的地點類型（JSON 陣列）
+                geo_status TEXT,   -- 查座標結果：null 查詢中 / ok / not_found / from_link / manual
+                created_at TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_places_item ON places(item_id)")
+
+        # 舊的資料庫：把店家欄位搬到 places，再從 shared_items 移除
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(shared_items)")}
+        legacy = [c for c in LEGACY_PLACE_COLUMNS if c in existing]
+        if legacy:
+            if "name" in legacy:
+                cols = ", ".join(legacy)
+                conn.execute(
+                    f"INSERT INTO places (item_id, {cols}, created_at) "
+                    f"SELECT id, {cols}, created_at FROM shared_items WHERE name IS NOT NULL"
+                )
+            for col in legacy:
+                conn.execute(f"ALTER TABLE shared_items DROP COLUMN {col}")
+
+
+init_db()
+
+
+def update_row(item_id: int, **fields):
+    """更新一篇貼文"""
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE shared_items SET {sets} WHERE id = ?", (*fields.values(), item_id))
+
+
+def update_place(place_id: int, **fields):
+    """更新一家店"""
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE places SET {sets} WHERE id = ?", (*fields.values(), place_id))
+
+
+def insert_place(conn, item_id: int, **fields) -> int:
+    fields["item_id"] = item_id
+    fields["created_at"] = datetime.now().isoformat(timespec="seconds")
+    cols = ", ".join(fields)
+    marks = ", ".join("?" for _ in fields)
+    return conn.execute(
+        f"INSERT INTO places ({cols}) VALUES ({marks})", tuple(fields.values())
+    ).lastrowid
+
+
+def get_place(place_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM places WHERE id = ?", (place_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_row(item_id: int) -> Optional[dict]:
+    """拿一篇貼文，連同底下的店家（places）"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM shared_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return None
+        places = conn.execute(
+            "SELECT * FROM places WHERE item_id = ? ORDER BY id", (item_id,)
+        ).fetchall()
+    return {**dict(row), "places": [dict(p) for p in places]}
+
+
+# ======================= 網址處理 =======================
+
+# 這些是追蹤用的參數，拿掉才不會把同一個連結當成不同的
+TRACKING_PARAMS = {"igsh", "igshid", "g_st", "si", "fbclid", "ref", "share_id"}
+
+
+def clean_url(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    parts = urllib.parse.urlsplit(url.strip())
+    query = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k not in TRACKING_PARAMS and not k.startswith("utm_")
+    ]
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, parts.path.rstrip("/"), urllib.parse.urlencode(query), "")
+    )
+
+
+def open_url(url: str, timeout=8):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+# ======================= 一般連結：抓網頁資訊 =======================
+
+def fetch_preview(url: str) -> dict:
+    """讀網頁 <head> 裡的 og:title / og:description / og:image。抓不到就回傳空的"""
+    try:
+        with open_url(url) as resp:
+            page = resp.read(2_000_000).decode("utf-8", errors="ignore")
+    except Exception:
+        return {}
+
+    def meta(prop):
+        m = re.search(
+            rf'<meta[^>]+(?:property|name)="{prop}"[^>]+content="([^"]*)"', page
+        ) or re.search(
+            rf'<meta[^>]+content="([^"]*)"[^>]+(?:property|name)="{prop}"', page
+        )
+        return html.unescape(m.group(1)).strip() if m else None
+
+    title = meta("og:title")
+    if not title:
+        m = re.search(r"<title[^>]*>([^<]*)", page)
+        title = html.unescape(m.group(1)).strip() if m else None
+    return {
+        "page_title": title,
+        "page_description": meta("og:description") or meta("description"),
+        "image_url": meta("og:image"),
+    }
+
+
+def save_preview(item_id: int, url: str):
+    """背景執行：抓完網頁資訊再寫回資料庫，iPhone 不用等"""
+    info = fetch_preview(url)
+    if any(info.values()):
+        update_row(item_id, **info)
+
+
+# ======================= Google Maps 連結 =======================
+
+def is_google_maps(url: Optional[str]) -> bool:
+    if not url:
+        return False
+    parts = urllib.parse.urlsplit(url)
+    host, path = parts.netloc.lower(), parts.path
+    if host == "maps.app.goo.gl" or (host == "goo.gl" and path.startswith("/maps")):
+        return True
+    return "google." in host and (host.startswith("maps.") or path.startswith("/maps"))
+
+
+def parse_google_maps_url(url: str) -> dict:
+    """從完整的 Google Maps 網址取出店名和經緯度"""
+    result = {"name": None, "lat": None, "lng": None}
+    decoded = urllib.parse.unquote(url)
+
+    # 座標：!3d緯度!4d經度 是地標本身的位置，最準；@緯度,經度 是地圖畫面中心
+    m = re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", decoded) or \
+        re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", decoded)
+    if m:
+        result["lat"], result["lng"] = float(m.group(1)), float(m.group(2))
+
+    # 店名：/maps/place/店名/...
+    m = re.search(r"/maps/place/([^/@]+)", url)
+    if m:
+        result["name"] = urllib.parse.unquote_plus(m.group(1)).strip()
+
+    # ?q=... 或 ?query=...：可能是座標，也可能是店名
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    q = (qs.get("q") or qs.get("query") or [None])[0]
+    if q:
+        cm = re.fullmatch(r"\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*", q)
+        if cm and result["lat"] is None:
+            result["lat"], result["lng"] = float(cm.group(1)), float(cm.group(2))
+        elif not cm and not result["name"]:
+            result["name"] = q.strip()
+    return result
+
+
+def expand_url(url: str) -> str:
+    """把 maps.app.goo.gl 這種短網址展開成完整網址"""
+    try:
+        with open_url(url) as resp:
+            return resp.geturl()
+    except Exception:
+        return url
+
+
+def name_from_share_text(text: Optional[str]) -> Optional[str]:
+    """Google Maps 分享的文字通常是「店名\\n網址」，取第一行不是網址的字"""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith("http"):
+            return line
+    return None
+
+
+def handle_google_maps(item_id: int, url: str, text: Optional[str]):
+    """背景執行：解析 Google Maps 連結，建立一家店（店名已知，不需要 AI 判斷）"""
+    full = expand_url(url) if "goo.gl" in url else url
+    info = parse_google_maps_url(full)
+    name = info["name"] or name_from_share_text(text)
+
+    update_row(item_id, source_app="google_maps")
+    if not name:  # 連結裡沒有店名，交給 AI 或使用者判斷
+        return
+
+    fields = {"name": name}
+    if info["lat"] is not None:
+        fields.update(lat=info["lat"], lng=info["lng"], geo_status="from_link")
+    with get_conn() as conn:
+        place_id = insert_place(conn, item_id, **fields)
+    update_row(item_id, ai_status="ok")
+
+    # 有店名但連結裡沒座標 → 用店名去查
+    if info["lat"] is None:
+        geocode_place(place_id)
+
+
+# ======================= 查地址與經緯度 =======================
+
+def geocode_google(query: str) -> Optional[dict]:
+    """Google Places API (New) Text Search"""
+    body = json.dumps({"textQuery": query, "languageCode": "zh-TW", "regionCode": "TW"}).encode()
+    req = urllib.request.Request(
+        "https://places.googleapis.com/v1/places:searchText",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": GOOGLE_API_KEY,
+            "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location,places.types",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        places = json.load(resp).get("places") or []
+    if not places:
+        return None
+    p = places[0]
+    return {
+        "matched_name": (p.get("displayName") or {}).get("text"),
+        "address": p.get("formattedAddress"),
+        "lat": p["location"]["latitude"],
+        "lng": p["location"]["longitude"],
+        "place_types": json.dumps(p.get("types", []), ensure_ascii=False),
+    }
+
+
+# OpenStreetMap 的規定：每秒最多查 1 次
+_osm_lock = threading.Lock()
+_osm_last = 0.0
+
+
+def geocode_osm(query: str) -> Optional[dict]:
+    """OpenStreetMap Nominatim（免費，小店可能查不到）"""
+    global _osm_last
+    params = urllib.parse.urlencode({
+        "q": query, "format": "jsonv2", "limit": 1,
+        "countrycodes": "tw", "accept-language": "zh-TW",
+    })
+    with _osm_lock:
+        wait = 1.0 - (time.time() - _osm_last)
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            with open_url(f"https://nominatim.openstreetmap.org/search?{params}") as resp:
+                results = json.load(resp)
+        finally:
+            _osm_last = time.time()
+    if not results:
+        return None
+    r = results[0]
+    return {
+        "matched_name": r.get("name"),
+        "address": r.get("display_name"),
+        "lat": float(r["lat"]),
+        "lng": float(r["lon"]),
+    }
+
+
+def geocode(query: str) -> Optional[dict]:
+    try:
+        return geocode_google(query) if GOOGLE_API_KEY else geocode_osm(query)
+    except Exception:
+        return None
+
+
+def _normalize(s: str) -> str:
+    return re.sub(r"[\s\W_]+", "", s or "").lower()
+
+
+def name_matches(wanted: str, found: Optional[str]) -> bool:
+    """查到的地點名稱要跟店名對得上（地圖查不到時常會回傳「差不多」但錯的地方）"""
+    a, b = _normalize(wanted), _normalize(found)
+    if not a or not b:
+        return False
+    return a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
+def geocode_place(place_id: int):
+    """背景執行：用地址或店名（＋區域）查座標，寫回資料庫"""
+    row = get_place(place_id)
+    if not row or not (row["name"] or row["address"]):
+        return
+
+    # 查詢順序：地址 → 店名＋區域 → 只用店名
+    # (查詢字串, 是否要檢查名稱對得上)
+    queries = []
+    if row["address"]:
+        queries.append((row["address"], False))
+    if row["name"]:
+        if row["area"]:
+            queries.append((f'{row["name"]} {row["area"]}', True))
+        queries.append((row["name"], True))
+
+    for q, check_name in queries:
+        result = geocode(q)
+        if not result:
+            continue
+        if check_name and not name_matches(row["name"], result["matched_name"]):
+            continue
+        result.pop("matched_name")
+        if row["address"]:  # 已經有地址（AI 從內文抄的）就保留，只補座標
+            result.pop("address")
+        update_place(place_id, geo_status="ok", **result)
+        return
+    update_place(place_id, geo_status="not_found")
+
+
+# ======================= API =======================
+
+class SharedItem(BaseModel):
+    url: Optional[str] = None
+    text: Optional[str] = None
+    source_app: Optional[str] = None
+
+
+NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class PlaceIn(BaseModel):
+    name: NonEmpty
+    area: Optional[str] = None
+    address: Optional[str] = None
+    category: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class PlacesCreate(BaseModel):
+    places: List[PlaceIn] = Field(min_length=1)
+    # AI 判斷出來傳 ok；使用者在修正畫面自己輸入傳 manual
+    ai_status: Literal["ok", "manual"] = "ok"
+
+
+class ItemUpdate(BaseModel):
+    ai_status: Literal["ok", "failed", "manual"]
+
+
+class PlaceUpdate(BaseModel):
+    name: Optional[NonEmpty] = None
+    area: Optional[str] = None
+    address: Optional[str] = None
+    category: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+@app.post("/import")
+def import_item(item: SharedItem, background: BackgroundTasks):
+    """Share Extension 用 URLSession POST 到這裡"""
+    if not item.url and not item.text:
+        raise HTTPException(400, "url 和 text 至少要有一個")
+
+    url = clean_url(item.url)
+    with get_conn() as conn:
+        if url:
+            old = conn.execute("SELECT id FROM shared_items WHERE url = ?", (url,)).fetchone()
+            if old:
+                return {"id": old["id"], "status": "already_saved"}
+        cur = conn.execute(
+            "INSERT INTO shared_items (url, text, source_app, created_at) VALUES (?, ?, ?, ?)",
+            (url, item.text, item.source_app, datetime.now().isoformat(timespec="seconds")),
+        )
+    item_id = cur.lastrowid
+
+    if is_google_maps(url):
+        background.add_task(handle_google_maps, item_id, url, item.text)
+    elif url:
+        background.add_task(save_preview, item_id, url)
+    return {"id": item_id, "status": "saved"}
+
+
+@app.get("/items")
+def list_items(pending: bool = False, needs_input: bool = False):
+    """
+    列出貼文（新的在前），每篇都帶著底下的店家 places
+    - pending=true：AI 還沒判斷過的（給 AI 分類用）
+    - needs_input=true：AI 判斷失敗、或有店家地圖查不到的（給修正畫面讓使用者輸入）
+    """
+    sql = "SELECT * FROM shared_items"
+    if pending:
+        sql += " WHERE ai_status IS NULL"
+    elif needs_input:
+        sql += (
+            " WHERE ai_status = 'failed'"
+            " OR id IN (SELECT item_id FROM places WHERE geo_status = 'not_found')"
+        )
+    with get_conn() as conn:
+        rows = conn.execute(sql + " ORDER BY id DESC").fetchall()
+        all_places = conn.execute("SELECT * FROM places ORDER BY id").fetchall()
+
+    by_item = {}
+    for p in all_places:
+        by_item.setdefault(p["item_id"], []).append(dict(p))
+    return [{**dict(r), "places": by_item.get(r["id"], [])} for r in rows]
+
+
+@app.get("/items/{item_id}")
+def get_item(item_id: int):
+    row = get_row(item_id)
+    if not row:
+        raise HTTPException(404, "找不到這筆資料")
+    return row
+
+
+@app.patch("/items/{item_id}")
+def update_item(item_id: int, update: ItemUpdate):
+    """標記 AI 判斷結果，例如看不出店名時傳 ai_status = failed"""
+    if not get_row(item_id):
+        raise HTTPException(404, "找不到這筆資料")
+    update_row(item_id, ai_status=update.ai_status)
+    return get_row(item_id)
+
+
+@app.post("/items/{item_id}/places")
+def add_places(item_id: int, body: PlacesCreate, background: BackgroundTasks):
+    """把一篇貼文裡找到的店家寫回來（可以多家）。同一篇裡同名的店不會重複新增"""
+    item = get_row(item_id)
+    if not item:
+        raise HTTPException(404, "找不到這筆資料")
+
+    seen = {_normalize(p["name"]) for p in item["places"]}
+    to_geocode = []
+    with get_conn() as conn:
+        for place in body.places:
+            key = _normalize(place.name)
+            if key in seen:
+                continue
+            seen.add(key)
+            fields = place.model_dump(exclude_none=True)
+            if place.lat is not None and place.lng is not None:
+                fields["geo_status"] = "manual"
+                insert_place(conn, item_id, **fields)
+            else:
+                fields.pop("lat", None)
+                fields.pop("lng", None)
+                to_geocode.append(insert_place(conn, item_id, **fields))
+
+    update_row(item_id, ai_status=body.ai_status)
+    for place_id in to_geocode:
+        background.add_task(geocode_place, place_id)
+    return get_row(item_id)
+
+
+@app.delete("/items/{item_id}")
+def delete_item(item_id: int):
+    """刪除一篇貼文，底下的店家也會一起刪除"""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM shared_items WHERE id = ?", (item_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "找不到這筆資料")
+    return {"status": "deleted"}
+
+
+@app.get("/places")
+def list_places(has_coords: bool = False, category: Optional[str] = None):
+    """
+    列出所有店家（新的在前），附上來源貼文的網址與縮圖（給地圖、路線規劃用）
+    - has_coords=true：只列出已經有經緯度的
+    - category=咖啡廳：只列出某個分類
+    """
+    sql = (
+        "SELECT p.*, s.url AS post_url, s.image_url AS post_image_url "
+        "FROM places p JOIN shared_items s ON s.id = p.item_id WHERE 1 = 1"
+    )
+    params = []
+    if has_coords:
+        sql += " AND p.lat IS NOT NULL AND p.lng IS NOT NULL"
+    if category:
+        sql += " AND p.category = ?"
+        params.append(category)
+    with get_conn() as conn:
+        rows = conn.execute(sql + " ORDER BY p.id DESC", params).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/places/{place_id}")
+def read_place(place_id: int):
+    row = get_place(place_id)
+    if not row:
+        raise HTTPException(404, "找不到這家店")
+    return row
+
+
+@app.patch("/places/{place_id}")
+def patch_place(place_id: int, update: PlaceUpdate, background: BackgroundTasks):
+    """只更新有傳進來的欄位。店名/區域/地址有變、又沒直接給座標 → 自動重查座標"""
+    row = get_place(place_id)
+    if not row:
+        raise HTTPException(404, "找不到這家店")
+    fields = update.model_dump(exclude_none=True)
+    if not fields:
+        raise HTTPException(400, "沒有要更新的欄位")
+
+    gave_coords = "lat" in fields or "lng" in fields
+    place_changed = any(
+        k in fields and fields[k] != row[k] for k in ("name", "area", "address")
+    )
+
+    if gave_coords:
+        fields["geo_status"] = "manual"
+    elif place_changed:
+        # 店名改了但沒給新地址 → 舊地址、舊座標可能是別家店的，先清掉
+        if "address" not in fields:
+            fields["address"] = None
+        fields.update(lat=None, lng=None, place_types=None, geo_status=None)
+        background.add_task(geocode_place, place_id)
+
+    update_place(place_id, **fields)
+    return get_place(place_id)
+
+
+@app.post("/places/{place_id}/geocode")
+def regeocode(place_id: int, background: BackgroundTasks):
+    """手動要求重查座標（例如之前查不到）"""
+    if not get_place(place_id):
+        raise HTTPException(404, "找不到這家店")
+    background.add_task(geocode_place, place_id)
+    return {"status": "queued"}
+
+
+@app.delete("/places/{place_id}")
+def delete_place(place_id: int):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM places WHERE id = ?", (place_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "找不到這家店")
+    return {"status": "deleted"}
+
+
+# ---------- 測試用（不會存進資料庫） ----------
+
+@app.get("/preview")
+def preview(url: str):
+    """看某個連結能抓到什麼網頁資訊"""
+    return fetch_preview(url)
+
+
+@app.get("/geocode")
+def geocode_test(q: str):
+    """看某個店名/地址能查到什麼座標"""
+    return {"service": "google" if GOOGLE_API_KEY else "openstreetmap", "result": geocode(q)}
