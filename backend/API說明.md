@@ -56,6 +56,10 @@
 | 欄位 | 誰填 | 說明 |
 |---|---|---|
 | `name` `area` `category` | **AI 分類** | 店名、區域線索（如「中山區」）、分類 |
+
+**`category` 只能是這 6 個**（定義在 `app/config.py`），其他的會回傳 422 錯誤：
+`餐廳`、`咖啡廳`、`拍照景點`、`戶外自然`、`逛街購物`、`其他`
+
 | `address` | AI 或後端 | 內文有寫就由 AI 傳；沒傳的話後端會自動查 |
 | `lat` `lng` | 後端自動 | 店家一寫入就自動查，不用自己查 |
 | `geo_status` | 後端自動 | `null` 查詢中／`ok` 查到了／`not_found` 查不到／`from_link` 從 Google Maps 連結取得／`manual` 手動給的 |
@@ -136,13 +140,22 @@ PATCH /places/{place_id}
 
 ## 給路線規劃（趙悅廷）
 
+路線規劃的 API 已經掛在同一個伺服器上（程式在 `app/`），讀的是同一個資料庫，
+欄位由 `app/repository.py` 轉成路線規劃用的格式：
+
 ```
-GET /places?has_coords=true      只列出有座標的店家（畫地圖、排路線用這個）
-GET /places?category=咖啡廳       只列出某個分類
-GET /places/{place_id}           單一店家
+GET  /api/config                 設定值（地點上限等）
+GET  /api/categories             6 個分類（含 id、顏色）
+GET  /api/places                 店家清單：latitude / longitude / category_id / color / selectable
+POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連結
 ```
 
-回傳的每家店會多帶 `post_url`（來源貼文網址）和 `post_image_url`（貼文縮圖）。畫地圖、排路線用 `lat`、`lng`。
+| `/places` | → `/api/places` |
+|---|---|
+| `lat`、`lng` | `latitude`、`longitude` |
+| `category`（`"咖啡廳"`） | `category_id`（`2`）、`category_name`、`color` |
+| `post_url` | `source_url` |
+| 沒有座標 | `selectable: false`、`note: "尚無座標，無法加入路線"` |
 
 ---
 
@@ -163,6 +176,10 @@ GET /places/{place_id}           單一店家
 | DELETE | `/places/{id}` | 刪除店家 |
 | GET | `/preview?url=...` | 測試：看連結能抓到什麼網頁資訊 |
 | GET | `/geocode?q=...` | 測試：看某個店名查得到什麼座標 |
+| GET | `/api/config` | 路線規劃：設定值 |
+| GET | `/api/categories` | 路線規劃：6 個分類（含顏色） |
+| GET | `/api/places` | 路線規劃：店家清單（轉換後的格式） |
+| POST | `/api/routes/plan` | 路線規劃：排出順序、產生 Google Maps 連結 |
 
 ---
 
@@ -170,5 +187,6 @@ GET /places/{place_id}           單一店家
 
 - 查座標暫時用免費的 OpenStreetMap，**小店常常查不到**（會是 `not_found`），有地址的成功率比較高。之後換成 Google Places 會好很多，換的時候 API 用法都不變。
 - 兩篇貼文介紹同一家店時，目前會存成兩家店。
+- 查座標時會檢查城市：貼文寫「新竹市」，查到台南的同名地點會被丟掉（例如東門城新竹、台南都有）。
 - 還沒有帳號系統，所有人的資料混在一起。
 - 還沒有權限控管，知道網址的人都能讀、改、刪資料。

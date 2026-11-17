@@ -46,12 +46,22 @@ from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-app = FastAPI(title="Group 15 Import API")
+from app.config import CATEGORIES as _CATEGORIES   # 全組共用的 6 個固定分類
+from app.main import install as install_routing    # 趙悅廷的路線規劃 API
+from app.main import use_repository
+from app.repository import SQLitePlaceRepository
+
+app = FastAPI(title="Group 15 API（匯入 + 路線規劃）")
 
 # 資料庫檔案放在這支程式旁邊
 DB = Path(__file__).with_name("places.db")
+
+# 路線規劃（/api/...）直接讀同一個資料庫，只要開這一個伺服器
+CATEGORY_NAMES = [c["name"] for c in _CATEGORIES]
+use_repository(SQLitePlaceRepository(DB))
+install_routing(app)
 
 USER_AGENT = "Group15-PlaceSaver/0.1 (NTHU student project)"  # 誠實表明是程式
 GOOGLE_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY")
@@ -386,11 +396,28 @@ def name_matches(wanted: str, found: Optional[str]) -> bool:
     return a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.6
 
 
+CITY_RE = re.compile(r"([一-鿿]{2})[市縣]")
+
+
+def expected_city(row: dict) -> Optional[str]:
+    """從地址或區域找出城市（例如「新竹」），用來檢查查到的地點在不在同一個城市"""
+    m = CITY_RE.search(f'{row["address"] or ""} {row["area"] or ""}')
+    return m.group(1).replace("臺", "台") if m else None
+
+
+def in_city(city: Optional[str], found_address: Optional[str]) -> bool:
+    """同名的地方很多（例如東門城：新竹、台南都有），城市不對就不要"""
+    if not city:
+        return True
+    return city in (found_address or "").replace("臺", "台")
+
+
 def geocode_place(place_id: int):
     """背景執行：用地址或店名（＋區域）查座標，寫回資料庫"""
     row = get_place(place_id)
     if not row or not (row["name"] or row["address"]):
         return
+    city = expected_city(row)
 
     # 查詢順序：地址 → 店名＋區域 → 只用店名
     # (查詢字串, 是否要檢查名稱對得上)
@@ -407,6 +434,8 @@ def geocode_place(place_id: int):
         if not result:
             continue
         if check_name and not name_matches(row["name"], result["matched_name"]):
+            continue
+        if not in_city(city, result["address"]):
             continue
         result.pop("matched_name")
         if row["address"]:  # 已經有地址（AI 從內文抄的）就保留，只補座標
@@ -427,6 +456,13 @@ class SharedItem(BaseModel):
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+def check_category(value: Optional[str]) -> Optional[str]:
+    """分類只能是 6 個固定分類之一（見 app/config.py）"""
+    if value is not None and value not in CATEGORY_NAMES:
+        raise ValueError(f"分類只能是：{'、'.join(CATEGORY_NAMES)}")
+    return value
+
+
 class PlaceIn(BaseModel):
     name: NonEmpty
     area: Optional[str] = None
@@ -434,6 +470,8 @@ class PlaceIn(BaseModel):
     category: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+
+    _check_category = field_validator("category")(check_category)
 
 
 class PlacesCreate(BaseModel):
@@ -453,6 +491,8 @@ class PlaceUpdate(BaseModel):
     category: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+
+    _check_category = field_validator("category")(check_category)
 
 
 @app.post("/import")

@@ -39,6 +39,20 @@ iPhone App（Swift / SwiftUI + MapKit）     ← RoutePlanning/
 
 ### 啟動
 
+**方式一（建議，App 用這個）：只開一個伺服器**
+
+路線規劃已經掛進黃子瑄的 `finalproject1.py`，直接讀資料庫。匯入、修正畫面、路線規劃都在 8000：
+
+```powershell
+# 在專案最外層執行
+py -m pip install -r backend/requirements.txt
+py -m uvicorn finalproject1:app --reload --app-dir backend
+```
+
+App 的 `API.baseURL` 用 `http://127.0.0.1:8000`（更正畫面要用 `/items`、`/places`，只有 8000 有）。
+
+**方式二：路線規劃單獨開 8001**（只測路線規劃時用）
+
 要開兩個終端機，兩個後端都要開：
 
 ```powershell
@@ -50,7 +64,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn finalproject1:app --host 127.0.0.1 --port 8000
 
 # 終端機 2：路線規劃
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8001
 ```
 
 （Mac 上把 `.\.venv\Scripts\python.exe` 換成 `.venv/bin/python`）

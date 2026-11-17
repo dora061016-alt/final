@@ -20,14 +20,14 @@ from .domain import Point
 # ---------------------------------------------------------------------------
 
 class Category(BaseModel):
-    """分類表：由趙孔瑞的 AI 分類產生"""
+    """分類表：6 個固定分類，定義在 config.py（AI 分類只會選這 6 個）"""
     id: int
     name: str
     color: str = Field(description='顏色，例如 "#E4572E"')
 
 
 class Place(BaseModel):
-    """店家表：座標由黃子軒用店名查詢後填入，可能是空值"""
+    """店家表：座標由黃子瑄的後端用店名查詢後填入，可能是空值"""
     id: int
     name: str
     category_id: int

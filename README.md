@@ -6,17 +6,17 @@
 
 ```
 final/
-├── ai/          AI 分類、更正介面          趙孔瑞屏
-├── backend/     FastAPI 後端、匯入流程      黃子瑄
-├── ios/         iPhone App（Xcode 專案）   趙悅廷
-└── contract/    共用 JSON 格式（大家都要遵守）
+├── ai/          AI 分類                          趙孔瑞屏
+├── backend/     後端：匯入、儲存（黃子瑄）、路線規劃（趙悅廷）
+└── ios/         iPhone App：地圖與路線（趙悅廷）、更正介面（趙孔瑞屏）
 ```
 
 > 第一次用 GitHub？看 [HOW_TO_UPLOAD.md](HOW_TO_UPLOAD.md)
 
 **規則**
 - 只改自己的資料夾；要動別人的，先在群組講
-- 要改 JSON 格式，先改 `contract/processed_post.schema.json` 並通知大家
+- 資料格式以 [backend/API說明.md](backend/API說明.md) 為準，要改先在群組講
+- 6 個固定分類定義在 `backend/app/config.py`，要改三邊（AI、後端、App）都要一起改
 - 金鑰、密碼放在最外層的 `.env`（不會被上傳），範本見 `.env.example`
 - 每次開始寫之前先 **Pull**，寫完 **Commit → Push**
 

@@ -52,7 +52,7 @@ git config --global user.email "你註冊GitHub的email"
 5. 第一次會要你登入 GitHub，照畫面按允許
 6. 下載完右下角問要不要開啟，按**開啟**
 
-打開後左邊應該看得到 `ai/`、`backend/`、`ios/`、`contract/` 這幾個資料夾。
+打開後左邊應該看得到 `ai/`、`backend/`、`ios/` 這幾個資料夾。
 
 > ⚠️ 不要在 GitHub 網頁上另外開新專案，也不要直接在網頁上拖檔案上傳，大家都用這一個專案。
 
@@ -71,9 +71,8 @@ git config --global user.email "你註冊GitHub的email"
 ```
 final/
 ├── ai/          ← 趙孔瑞屏（已完成，不用動）
-├── backend/     ← 黃子瑄 放這裡
-├── ios/         ← 趙悅廷 放這裡
-└── contract/    ← 共用的 JSON 格式，要改先在群組講
+├── backend/     ← 黃子瑄 放這裡（路線規劃後端在 backend/app/）
+└── ios/         ← 趙悅廷 放這裡
 ```
 
 ### 黃子瑄 → `backend/`
@@ -82,8 +81,7 @@ final/
 
 ### 趙悅廷 → `ios/`
 Xcode 只能在 Mac 上用，所以 Xcode 專案要在黃子瑄的 Mac 上建立或打開。
-`ios/` 裡已經有兩個寫好的畫面（`SavedPlacesMapView.swift`、`PlaceCorrectionView.swift`），
-加進 Xcode 專案的方法看 `ios/README.md`。
+`ios/Correction/` 裡有寫好的更正介面，加進 Xcode 專案的方法看 `ios/README.md`。
 
 新建 Xcode 專案時：
 1. 存檔位置選 `final/ios/` 這個資料夾

@@ -72,6 +72,7 @@ FAILED_DIR = BASE_DIR / "data" / "failed"              # 失敗
 MODEL = "claude-opus-5-5"
 
 # 固定分類清單 —— AI 只能從這裡選(對應 App 畫面上的分類按鈕)
+# ⚠️ 必須跟 backend/app/config.py 一樣,後端只接受那 6 個
 CATEGORIES = ["咖啡廳", "餐廳", "拍照景點", "逛街購物", "戶外自然", "其他"]
 
 # 低於這個分數就標記「需要使用者確認」,交給更正介面
@@ -282,7 +283,10 @@ def _clean_name(s: str) -> str:
 
 
 def _looks_like_address(s: str) -> bool:
-    return bool(ADDRESS_RE.search(s)) and bool(re.search(r"\d|段|號|巷|弄", s))
+    """有路名,而且(有門牌/段/巷,或開頭就是縣市/行政區,例如「新竹市東區東門街」)"""
+    if not ADDRESS_RE.search(s):
+        return False
+    return bool(re.search(r"\d|段|號|巷|弄", s)) or bool(re.match(r"\s*[一-鿿]{2}[市縣]|\s*[一-鿿]{1,2}區", s))
 
 
 def _area_from(text: str) -> tuple[str, str]:
@@ -351,12 +355,16 @@ def extract_places_rules(post: dict) -> Extraction:
 
     marked = _extract_marked_places(caption)
     if marked:
+        # 整篇只提到一個縣市 → 沒寫地址的店也算在這個縣市(同名的店很多,有縣市才查得準)
+        only_city = overall_city if len(set(CITY_RE.findall(caption))) == 1 else ""
         results = []
         for p in marked:
             block = "\n".join(p["lines"])
             city, district = _area_from(p["address"] or block)
             if len(marked) == 1:  # 只有一家店時,整篇貼文的地區資訊都算它的
                 city, district = city or overall_city, district or overall_district
+            elif not city:
+                city = only_city
             results.append(ExtractedPlace(
                 name=p["name"],
                 branch="",

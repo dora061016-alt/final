@@ -5,30 +5,54 @@ import CoreLocation
 
 enum API {
     /// 模擬器跟後端在同一台 Mac：127.0.0.1
-    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8001
-    /// 8001 是路線規劃後端（backend/app），它會再去 8000 的 finalproject1.py 拿店家
-    static var baseURL = URL(string: "http://127.0.0.1:8001")!
+    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8000
+    /// 8000 = finalproject1.py，路線規劃（/api/...）已經掛在上面，更正畫面的 /items、/places 也在這裡。
+    /// 只單獨測路線規劃（backend/app 開在 8001）時才改成 8001。
+    static var baseURL = URL(string: "http://127.0.0.1:8000")!
+
+    /// path 可以帶查詢參數，例如 "items?needs_input=true"
+    static func url(_ path: String) -> URL {
+        URL(string: path, relativeTo: baseURL)!.absoluteURL
+    }
 
     static func get<T: Decodable>(_ path: String) async throws -> T {
-        try await send(URLRequest(url: baseURL.appendingPathComponent(path)))
+        try await send(URLRequest(url: url(path)))
     }
 
     static func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
-        var request = URLRequest(url: baseURL.appendingPathComponent(path))
-        request.httpMethod = "POST"
+        try await send(jsonRequest("POST", path, body: body))
+    }
+
+    static func patch<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+        try await send(jsonRequest("PATCH", path, body: body))
+    }
+
+    static func delete(_ path: String) async throws {
+        var request = URLRequest(url: url(path))
+        request.httpMethod = "DELETE"
+        _ = try await perform(request)
+    }
+
+    private static func jsonRequest(_ method: String, _ path: String, body: some Encodable) throws -> URLRequest {
+        var request = URLRequest(url: url(path))
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
-        return try await send(request)
+        return request
     }
 
     private static func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        try decoder.decode(T.self, from: try await perform(request))
+    }
+
+    private static func perform(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             // 後端錯誤格式：{"detail": "給使用者看的訊息"}
             let message = (try? decoder.decode(ErrorBody.self, from: data))?.detail
             throw APIError(message: message ?? "伺服器發生錯誤，請稍後再試。")
         }
-        return try decoder.decode(T.self, from: data)
+        return data
     }
 
     private struct ErrorBody: Decodable { let detail: String }

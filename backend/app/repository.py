@@ -1,6 +1,7 @@
 """讀取分類與店家資料。
 
-- BackendPlaceRepository：讀黃子瑄後端的 GET /places（正式使用）
+- BackendPlaceRepository：讀黃子瑄後端的 GET /places（單獨開 8001 時用）
+- SQLitePlaceRepository：直接讀 places.db（掛進 finalproject1.py、只開 8000 時用）
 - MockPlaceRepository：假資料（跑測試、或後端沒開時用）
 
 用哪一個由 config.PLACES_SOURCE 決定。兩者都有 get_categories() 和 get_places()，
@@ -86,3 +87,47 @@ def make_repository() -> PlaceRepository:
     if config.PLACES_SOURCE == "mock":
         return MockPlaceRepository()
     return BackendPlaceRepository()
+
+
+class SQLitePlaceRepository:
+    """直接讀 backend/places.db（finalproject1.py 的資料庫），轉換方式跟 BackendPlaceRepository 一樣。
+
+    路線規劃掛進 finalproject1.py（同一個伺服器、port 8000）時用這個，
+    不用再透過 HTTP 繞一圈，也不用另外開 8001。
+    """
+
+    def __init__(self, db_path):
+        import sqlite3  # 只有這個類別用得到
+        from pathlib import Path
+
+        self._sqlite3 = sqlite3
+        self.db_path = Path(db_path)
+        self._category_ids = {c["name"]: c["id"] for c in config.CATEGORIES}
+
+    def get_categories(self) -> list[Category]:
+        return [Category(**row) for row in config.CATEGORIES]
+
+    def get_places(self) -> list[Place]:
+        if not self.db_path.exists():
+            return []
+        conn = self._sqlite3.connect(self.db_path)
+        conn.row_factory = self._sqlite3.Row
+        try:
+            rows = conn.execute(
+                "SELECT p.id, p.name, p.category, p.lat, p.lng, p.address, s.url AS post_url "
+                "FROM places p JOIN shared_items s ON s.id = p.item_id ORDER BY p.id"
+            ).fetchall()
+        finally:
+            conn.close()
+        return [
+            Place(
+                id=r["id"],
+                name=r["name"] or "（未命名）",
+                category_id=self._category_ids.get(r["category"] or "", config.FALLBACK_CATEGORY_ID),
+                latitude=r["lat"],
+                longitude=r["lng"],
+                address=r["address"],
+                source_url=r["post_url"],
+            )
+            for r in rows
+        ]

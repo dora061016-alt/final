@@ -1,0 +1,305 @@
+// PlaceCorrectionView.swift — 更正介面（趙孔瑞屏）
+//
+// AI 判斷失敗、或地圖查不到的店家，讓使用者自己確認 / 修改 / 刪除。
+// 使用黃子瑄後端的 API（見 backend/API說明.md「修正畫面」那段），
+// 連線工具 API、分類 Category、Color(hex:) 共用 ios/RoutePlanning/APIClient.swift。
+// 需要 iOS 17 以上。
+//
+//   GET    items?needs_input=true     待處理清單
+//   PATCH  places/{id}                修改店家（給 lat/lng = 使用者在地圖上點的位置）
+//   DELETE places/{id}                刪除店家（AI 抓錯）
+//   POST   items/{id}/places          AI 看不出店名時，使用者自己新增
+//   DELETE items/{id}                 整篇不是景點，刪掉
+
+import SwiftUI
+import MapKit
+
+// MARK: - 資料（欄位對應後端，snake_case 會自動轉成 camelCase）
+
+struct SharedPost: Decodable, Identifiable {
+    let id: Int
+    let url: String?
+    let text: String?
+    let sourceApp: String?
+    let pageTitle: String?
+    let pageDescription: String?
+    let aiStatus: String?          // nil 還沒判斷 / ok / failed / manual
+    let places: [SavedPlace]
+
+    var displayText: String { pageDescription ?? pageTitle ?? text ?? url ?? "（沒有內文）" }
+    var aiFailed: Bool { aiStatus == "failed" }
+    var placesToFix: [SavedPlace] { places.filter { $0.geoStatus == "not_found" } }
+}
+
+struct SavedPlace: Decodable, Identifiable {
+    let id: Int
+    let itemId: Int
+    let name: String
+    let area: String?
+    let category: String?
+    let address: String?
+    let lat: Double?
+    let lng: Double?
+    let geoStatus: String?         // nil 查詢中 / ok / not_found / from_link / manual
+
+    var coordinate: CLLocationCoordinate2D? {
+        guard let lat, let lng else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+}
+
+/// 送給後端的店家資料；nil 的欄位不會送出（PATCH 只改有給的欄位）
+struct PlaceInput: Encodable {
+    var name: String?
+    var area: String?
+    var category: String?
+    var lat: Double?
+    var lng: Double?
+}
+
+private struct NewPlacesBody: Encodable {
+    let aiStatus: String
+    let places: [PlaceInput]
+}
+
+// MARK: - 待處理清單
+
+struct NeedsInputListView: View {
+    @State private var posts: [SharedPost] = []
+    @State private var categories: [Category] = []
+    @State private var errorMessage: String?
+    @State private var editing: EditTarget?
+
+    struct EditTarget: Identifiable {
+        let post: SharedPost
+        let place: SavedPlace?      // nil = 新增店家
+        var id: String { "\(post.id)-\(place?.id ?? 0)" }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red)
+                }
+                if posts.isEmpty && errorMessage == nil {
+                    ContentUnavailableView("都處理好了", systemImage: "checkmark.circle",
+                                           description: Text("沒有需要確認的景點"))
+                }
+                ForEach(posts) { post in
+                    Section {
+                        Text(post.displayText).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                        if post.aiFailed {
+                            Button {
+                                editing = EditTarget(post: post, place: nil)
+                            } label: {
+                                Label("AI 看不出店名，點這裡自己輸入", systemImage: "plus.circle")
+                            }
+                        }
+                        ForEach(post.placesToFix) { place in
+                            Button {
+                                editing = EditTarget(post: post, place: place)
+                            } label: {
+                                Label("\(place.name)：地圖上找不到，點這裡修正", systemImage: "mappin.slash")
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    } header: {
+                        Text(post.sourceApp ?? "貼文")
+                    }
+                }
+            }
+            .navigationTitle("待確認的景點")
+            .refreshable { await load() }
+            .task { await load() }
+            .sheet(item: $editing) { target in
+                PlaceCorrectionView(post: target.post, place: target.place, categories: categories) {
+                    Task { await load() }
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            posts = try await API.get("items?needs_input=true")
+            if categories.isEmpty { categories = try await API.get("api/categories") }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - 修正畫面（一家店）
+
+struct PlaceCorrectionView: View {
+    let post: SharedPost
+    let place: SavedPlace?              // nil = 新增店家
+    let categories: [Category]
+    var onDone: () -> Void = {}
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var area: String
+    @State private var category: String
+    @State private var pin: CLLocationCoordinate2D?
+    @State private var camera: MapCameraPosition
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    init(post: SharedPost, place: SavedPlace?, categories: [Category], onDone: @escaping () -> Void = {}) {
+        self.post = post
+        self.place = place
+        self.categories = categories
+        self.onDone = onDone
+        _name = State(initialValue: place?.name ?? "")
+        _area = State(initialValue: place?.area ?? "")
+        _category = State(initialValue: place?.category ?? "其他")
+        _pin = State(initialValue: place?.coordinate)
+        // 沒有座標時先顯示台北市中心，讓使用者自己找
+        let center = place?.coordinate ?? CLLocationCoordinate2D(latitude: 25.0418, longitude: 121.5437)
+        _camera = State(initialValue: .region(MKCoordinateRegion(
+            center: center, latitudinalMeters: 3000, longitudinalMeters: 3000)))
+    }
+
+    private var categoryNames: [String] {
+        categories.isEmpty ? ["餐廳", "咖啡廳", "拍照景點", "戶外自然", "逛街購物", "其他"] : categories.map(\.name)
+    }
+
+    private func color(of name: String) -> Color {
+        categories.first { $0.name == name }.map { Color(hex: $0.color) } ?? .accentColor
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("貼文內容") {
+                    Text(post.displayText).font(.footnote).foregroundStyle(.secondary).lineLimit(6)
+                }
+
+                Section("店名") {
+                    TextField("例如：好滴咖啡", text: $name)
+                }
+
+                Section {
+                    TextField("例如：台北市信義區", text: $area)
+                } header: {
+                    Text("地區")
+                } footer: {
+                    Text("同名的店很多，填地區才查得準")
+                }
+
+                Section("分類") {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                        ForEach(categoryNames, id: \.self) { cat in
+                            let selected = category == cat
+                            Button { category = cat } label: {
+                                Text(cat)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(selected ? color(of: cat).opacity(0.18) : Color.clear)
+                                    .overlay(RoundedRectangle(cornerRadius: 10)
+                                        .stroke(selected ? color(of: cat) : .secondary.opacity(0.3)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Section {
+                    MapReader { proxy in
+                        Map(position: $camera) {
+                            if let pin {
+                                Marker(trimmedName.isEmpty ? "位置" : trimmedName, coordinate: pin)
+                                    .tint(color(of: category))
+                            }
+                        }
+                        .onTapGesture { point in
+                            if let coordinate = proxy.convert(point, from: .local) { pin = coordinate }
+                        }
+                    }
+                    .frame(height: 240)
+                    .listRowInsets(EdgeInsets())
+                } header: {
+                    Text("位置（可以不填）")
+                } footer: {
+                    Text(pin == nil
+                         ? "點地圖標出位置；不標的話，後端會用店名和地區自動再查一次"
+                         : "位置不對的話，點地圖上正確的地方")
+                }
+
+                if let errorMessage {
+                    Section { Text(errorMessage).foregroundStyle(.red) }
+                }
+
+                Section {
+                    if let place {
+                        Button("刪除這家店（AI 抓錯了）", role: .destructive) {
+                            run { try await API.delete("places/\(place.id)") }
+                        }
+                    } else {
+                        Button("這篇不是景點，刪除貼文", role: .destructive) {
+                            run { try await API.delete("items/\(post.id)") }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(place == nil ? "新增景點" : "修正景點")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("稍後再說") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") { save() }
+                        .disabled(isSaving || trimmedName.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        let areaValue = area.trimmingCharacters(in: .whitespaces)
+        if let place {
+            // 只送有改的欄位；改了店名或地區、又沒標位置 → 後端會自動重查座標
+            var body = PlaceInput()
+            if trimmedName != place.name { body.name = trimmedName }
+            if areaValue != (place.area ?? "") { body.area = areaValue }
+            if category != place.category { body.category = category }
+            if let pin, pin.latitude != place.lat || pin.longitude != place.lng {
+                body.lat = pin.latitude
+                body.lng = pin.longitude
+            }
+            run { let _: SavedPlace = try await API.patch("places/\(place.id)", body: body) }
+        } else {
+            let input = PlaceInput(name: trimmedName, area: areaValue.isEmpty ? nil : areaValue,
+                                   category: category, lat: pin?.latitude, lng: pin?.longitude)
+            run {
+                let _: SharedPost = try await API.post("items/\(post.id)/places",
+                                                       body: NewPlacesBody(aiStatus: "manual", places: [input]))
+            }
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> Void) {
+        isSaving = true
+        errorMessage = nil
+        Task {
+            do {
+                try await action()
+                onDone()
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isSaving = false
+        }
+    }
+}
+
+#Preview("待處理清單") {
+    NeedsInputListView()
+}
