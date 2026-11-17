@@ -21,10 +21,10 @@
       "address_hint": "台北市信義區忠孝東路五段",
       "evidence": "地點標籤:好滴咖啡 Drip Cafe",
       "location": {
-        "lat": 25.0410163,
-        "lng": 121.5672683,
-        "formatted_address": "忠孝東路五段, 興雅里, 信義區, 興雅, 臺北市, 110419, 臺灣",
-        "place_id": "osm:way/222747663",
+        "lat": 25.0410057,
+        "lng": 121.5728413,
+        "formatted_address": "忠孝東路五段, 富台里, 信義區, 興雅, 臺北市, 110069, 臺灣",
+        "place_id": "osm:way/550544430",
         "provider": "nominatim",
         "matched_name": "忠孝東路五段",
         "name_match": 0.0,
@@ -40,6 +40,6 @@
   ],
   "extractor": "rules",
   "model": null,
-  "processed_at": "2026-11-17T10:39:30.641763+00:00",
+  "processed_at": "2026-11-17T13:16:29.398332+00:00",
   "raw_file": "data\\raw\\posts\\sample_001.json"
 }

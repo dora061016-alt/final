@@ -30,27 +30,38 @@ final/
 |---|---|---|
 | 安裝套件 | `py -m pip install -r ai/requirements.txt` | `pip3 install -r ai/requirements.txt` |
 
-## 執行 AI 分類（以下指令 Mac 把 `py` 換成 `python3`）
+## 執行（以下指令 Mac 把 `py` 換成 `python3`）
 
+**1. 啟動後端**（一個終端機，開著不關）
 ```bash
-py ai/catogorization.py            # 處理 ai/data/raw/posts/ 裡的新貼文
-py ai/catogorization.py --force    # 全部重新處理
-py ai/check_contract.py            # 檢查輸出格式有沒有符合 contract
-py -m uvicorn api:app --reload --app-dir ai    # 啟動更正介面 API
+py -m pip install -r backend/requirements.txt
+py -m uvicorn finalproject1:app --reload --app-dir backend
+```
+打開 http://127.0.0.1:8000/docs 可以在網頁上測試。
+
+**2. 啟動 AI 分類**（另一個終端機）
+```bash
+py ai/worker.py              # 處理一次所有待判斷的貼文
+py ai/worker.py --watch 10   # 每 10 秒自動處理新貼文（Demo 時用這個）
+py ai/worker.py --dry-run    # 只看結果，不寫回後端
 ```
 
-啟動 API 後打開 http://127.0.0.1:8000/docs 可以在網頁上測試。
-
-沒有設定 `ANTHROPIC_API_KEY` 時會自動使用「規則模式」（免費、不呼叫 AI，但準確度較低）。
+沒有設定 `ANTHROPIC_API_KEY` 時會使用「規則模式」（免費、不呼叫 AI）。
+規則模式看得懂美食帳號常見的「🔎店名」「📌店名」「📍地址」「店名：」「地址：」標示，一篇可以抓到多家店。
 
 ## 資料流程
 
+所有資料都存在後端的資料庫，API 說明見 [backend/API說明.md](backend/API說明.md)。
+
 ```
-ai/data/raw/posts/*.json          原始貼文（處理前，不會被修改）
-        │  AI / 規則擷取店名、分類 → OpenStreetMap 查座標
-        ▼
-ai/data/processed/places/*.json   處理結果（App 讀這個）
-        │  使用者在更正介面確認 / 修改
-        ▼
-ai/data/processed/places/*.json   同一個檔案更新，並保留修改紀錄
+iPhone 分享 ──POST /import──▶ 後端資料庫（貼文）
+                                  │ 後端背景抓 IG 內文
+                                  ▼
+ai/worker.py ◀─GET /items?pending=true─┘
+   │ 找店名、地區、地址、分類（一篇可多家）
+   ├─ 找到 ──POST /items/{id}/places──▶ 後端自動查座標
+   └─ 找不到 ─PATCH ai_status=failed──▶ 交給使用者在更正畫面輸入
+                                  │
+App 地圖、路線 ◀──GET /places?has_coords=true
+App 更正畫面   ◀──GET /items?needs_input=true
 ```

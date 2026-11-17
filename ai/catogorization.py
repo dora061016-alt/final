@@ -104,6 +104,7 @@ SYSTEM_PROMPT = f"""你是一個「社群貼文地點擷取器」,服務對象�
    有地點標籤或完整地址 → 0.9 以上;只有 hashtag 或內文提到店名 → 0.6~0.85;只是推測 → 0.5 以下。
 9. evidence:從貼文中原文引用一小段支持這個店名的文字(給使用者確認時參考)。
 10. 如果貼文完全沒有可擷取的地點(純心情文、廣告),回傳空的 places 陣列。
+11. 美食帳號常用「🔎店名」「📌店名」「📍地址」標示,一篇介紹多家店時每家都要列出來。
 """
 
 EXTRACTION_SCHEMA = {
@@ -260,13 +261,125 @@ def _is_generic_hashtag(tag: str) -> bool:
     return any(w in t for w in GENERIC_HASHTAG_WORDS) or t.endswith(("區", "市", "縣"))
 
 
+# --- 美食帳號常見的標示方式 -------------------------------------------------
+#   🔎店名 / 📌店名 / 店名:xxx      → 一家店的開頭
+#   📍地址 / 地址:xxx               → 這家店的地址(📍後面如果不像地址,就當成店名)
+_EMOJI = r"[☀-➿\U0001F300-\U0001FAFF️‍]"
+NAME_LABEL_RE = re.compile(r"^\s*(?:" + _EMOJI + r"\s*)*(?:店名|店家|餐廳|名稱|店家名稱)\s*[:：|｜]\s*(.+)$")
+NAME_EMOJI_RE = re.compile(r"^\s*(?:🔎|🔍|📌|🏷)️?\s*(.+)$")
+ADDR_LABEL_RE = re.compile(r"^\s*(?:" + _EMOJI + r"\s*)*(?:地址|位置|地點)\s*[:：|｜]\s*(.+)$")
+ADDR_EMOJI_RE = re.compile(r"^\s*(?:📍|🏠|🗺)️?\s*(.+)$")
+# 不是店名的標示(營業時間、電話、價格…)
+NOT_NAME_RE = re.compile(r"^(?:營業|時間|電話|價格|價位|低消|公休|休息|預約|訂位|IG|ig|FB|官網|菜單|停車|交通|捷運|🕒|⏰|☎|📞|💰|💲)")
+
+
+def _clean_name(s: str) -> str:
+    s = re.sub(r"#\S+", "", s)                    # 去掉 hashtag
+    s = re.sub(_EMOJI, " ", s)                    # 去掉 emoji
+    s = re.sub(r"https?://\S+", "", s)
+    s = s.strip(" \t「」『』【】[]()()|｜:：-—~～,，。.!！")
+    return re.sub(r"\s+", " ", s)
+
+
+def _looks_like_address(s: str) -> bool:
+    return bool(ADDRESS_RE.search(s)) and bool(re.search(r"\d|段|號|巷|弄", s))
+
+
+def _area_from(text: str) -> tuple[str, str]:
+    city = CITY_RE.search(text)
+    district = DISTRICT_RE.search(text)
+    return (city.group(1) if city else "", district.group(1) if district else "")
+
+
+def _category_of(text: str) -> str:
+    lower = text.lower()
+    scores = {cat: sum(lower.count(k.lower()) for k in kws) for cat, kws in CATEGORY_KEYWORDS.items()}
+    best = max(scores, key=scores.get)
+    return best if scores[best] > 0 else ""
+
+
+def _extract_marked_places(caption: str) -> list[dict]:
+    """依 🔎📌📍 / 店名: / 地址: 標示,把一篇貼文切成好幾家店。"""
+    places: list[dict] = []
+    current: dict | None = None
+
+    def start(name: str, line: str) -> None:
+        nonlocal current
+        name = _clean_name(name)
+        if not name or len(name) > 40 or NOT_NAME_RE.match(name):
+            return
+        current = {"name": name, "address": "", "lines": [line]}
+        places.append(current)
+
+    for line in caption.splitlines():
+        if not line.strip():
+            continue
+        m = NAME_LABEL_RE.match(line) or NAME_EMOJI_RE.match(line)
+        if m and not _looks_like_address(m.group(1)):
+            start(m.group(1), line)
+            continue
+        m = ADDR_LABEL_RE.match(line) or ADDR_EMOJI_RE.match(line)
+        if m:
+            value = m.group(1).strip()
+            if _looks_like_address(value):
+                addr = ADDRESS_RE.search(value)
+                prefix = _clean_name(value[: addr.start()])
+                if prefix and (current is None or current["address"]):
+                    # 「📍好滴咖啡 台北市信義區…」:同一行有店名和地址
+                    start(prefix, line)
+                if current is not None and not current["address"]:
+                    current["address"] = value[addr.start():].strip()
+                    current["lines"].append(line)
+            elif current is None or current["address"]:
+                start(value, line)  # 「📍好滴咖啡」:📍 後面是店名
+            continue
+        if current is not None:
+            current["lines"].append(line)
+    return places
+
+
 def extract_places_rules(post: dict) -> Extraction:
-    """不呼叫 AI,用規則猜一個地點。只抓得到「主要」的那一間。"""
+    """
+    不呼叫 AI,用規則找地點。
+    1. 先找 🔎📌📍 / 店名: / 地址: 標示 → 可以抓到多家店
+    2. 找不到標示 → 用地點標籤或 hashtag 猜「一家」
+    """
     text = build_post_text(post)
     caption = post.get("caption") or post.get("text") or post.get("content") or ""
+    overall_category = _category_of(text) or "其他"
+    overall_city, overall_district = _area_from(caption)
+
+    marked = _extract_marked_places(caption)
+    if marked:
+        results = []
+        for p in marked:
+            block = "\n".join(p["lines"])
+            city, district = _area_from(p["address"] or block)
+            if len(marked) == 1:  # 只有一家店時,整篇貼文的地區資訊都算它的
+                city, district = city or overall_city, district or overall_district
+            results.append(ExtractedPlace(
+                name=p["name"],
+                branch="",
+                city=city,
+                district=district,
+                address_hint=p["address"],
+                category=_category_of(block) or overall_category,
+                tags=[t for t in TAG_KEYWORDS if t in block][:5],
+                confidence=0.85 if p["address"] else 0.7,
+                evidence=p["lines"][0].strip()[:80],
+            ))
+        return Extraction(places=results)
+
+    return _extract_single_place(post, text, caption)
+
+
+def _extract_single_place(post: dict, text: str, caption: str) -> Extraction:
+    """沒有標示時:用地點標籤或 hashtag 猜一家店。"""
     hashtags = post.get("hashtags") or []
     if isinstance(hashtags, str):
         hashtags = hashtags.split()
+    if not hashtags:  # 沒有另外給 hashtag 的話,從內文抓
+        hashtags = re.findall(r"#([^\s#]+)", caption)
     hashtags = [h.lstrip("#") for h in hashtags]
     location_tag = (post.get("location_tag") or post.get("location") or "").strip()
 
