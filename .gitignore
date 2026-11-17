@@ -7,7 +7,7 @@ __pycache__/
 *.tmp
 
 # 失敗紀錄(每個人電腦上不同)
-data/failed/
+ai/data/failed/
 
 # 個人編輯器設定(裡面有本機 Python 路徑)
 .vscode/

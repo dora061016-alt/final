@@ -1,8 +1,8 @@
 """
 檢查 data/processed/places/*.json 是否符合 contract/processed_post.schema.json。
 
-    py check_contract.py              # 檢查所有處理後的檔案
-    py check_contract.py 某個檔案.json  # 檢查指定檔案(例如組員給你的範例)
+    py ai/check_contract.py              # 檢查所有處理後的檔案
+    py ai/check_contract.py 某個檔案.json  # 檢查指定檔案(例如組員給你的範例)
 """
 
 import json
@@ -11,8 +11,9 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-BASE_DIR = Path(__file__).resolve().parent
-SCHEMA = json.loads((BASE_DIR / "contract" / "processed_post.schema.json").read_text(encoding="utf-8"))
+BASE_DIR = Path(__file__).resolve().parent          # ai/
+REPO_ROOT = BASE_DIR.parent                          # 專案最外層(contract/ 在這裡)
+SCHEMA = json.loads((REPO_ROOT / "contract" / "processed_post.schema.json").read_text(encoding="utf-8"))
 validator = Draft202012Validator(SCHEMA)
 
 files = [Path(p) for p in sys.argv[1:]] or sorted((BASE_DIR / "data" / "processed" / "places").glob("*.json"))

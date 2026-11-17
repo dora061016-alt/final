@@ -16,10 +16,11 @@ MVP 02 - AI-Assisted Categorization
     data/failed/*.json           <- 呼叫失敗的貼文(下次執行會自動重試)
 
 使用方式:
-    py catogorization.py                 # 處理 data/raw/posts 裡所有還沒處理過的貼文
-    py catogorization.py --force         # 全部重新處理
-    py catogorization.py --file xxx.json # 只處理一篇
-    py catogorization.py --mock          # 強制用「規則模式」(不呼叫 AI、免費)
+    (在專案最外層 final/ 執行;Mac 把 py 換成 python3)
+    py ai/catogorization.py                 # 處理 ai/data/raw/posts 裡所有還沒處理過的貼文
+    py ai/catogorization.py --force         # 全部重新處理
+    py ai/catogorization.py --file xxx.json # 只處理一篇
+    py ai/catogorization.py --mock          # 強制用「規則模式」(不呼叫 AI、免費)
 
 規則模式(假資料模式):
     沒有設定 ANTHROPIC_API_KEY 時會自動使用。不呼叫 AI,改用地點標籤 / hashtag /
@@ -52,10 +53,10 @@ import anthropic
 import requests
 from pydantic import BaseModel, ValidationError
 
-try:  # 可選:支援 .env 檔
+try:  # 可選:讀取專案最外層的 .env
     from dotenv import load_dotenv
 
-    load_dotenv()
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 except ImportError:
     pass
 

@@ -1,8 +1,8 @@
 """
 更正介面的 API(FastAPI)。黃子瑄可以把這些路由併進後端,或用 include_router 掛上去。
 
-本機試跑:
-    py -m uvicorn api:app --reload
+本機試跑(在專案最外層 final/ 執行;Mac 把 py 換成 python3):
+    py -m uvicorn api:app --reload --app-dir ai
 然後打開 http://127.0.0.1:8000/docs 可以直接在網頁上測試每個 API。
 
 API 一覽:
