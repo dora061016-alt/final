@@ -26,7 +26,7 @@ def test_places_have_color_and_selectable_flag():
 
 def test_places_filter_by_category():
     places = client.get("/api/places", params={"category_ids": [2]}).json()
-    assert {p["name"] for p in places} == {"轉角咖啡", "山腳咖啡"}
+    assert {p["name"] for p in places} == {"轉角咖啡", "山腳咖啡", "古早味雪花冰", "IG 神秘甜點店"}
 
 
 def test_plan_from_current_location():
