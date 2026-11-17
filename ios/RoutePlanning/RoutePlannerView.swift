@@ -84,20 +84,33 @@ struct RoutePlannerView: View {
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                chip("全部", color: .primary, isOn: vm.selectedCategoryId == nil) {
+                    vm.selectCategory(nil)
+                }
                 ForEach(vm.categories) { category in
-                    let isOn = vm.visibleCategoryIds.contains(category.id)
-                    Button { vm.toggleCategory(category) } label: {
-                        Label(category.name, systemImage: "circle.fill")
-                            .font(.subheadline)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(isOn ? Color(hex: category.color).opacity(0.18) : Color(.systemGray6),
-                                        in: Capsule())
+                    chip(category.name, color: Color(hex: category.color),
+                         isOn: vm.selectedCategoryId == category.id) {
+                        vm.selectCategory(category.id)
                     }
-                    .tint(isOn ? Color(hex: category.color) : .secondary)
                 }
             }
             .padding(.horizontal).padding(.vertical, 8)
         }
+    }
+
+    /// 分類按鈕：圓點永遠是分類的顏色；被選到的那顆底色加深
+    private func chip(_ title: String, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 10, height: 10)
+                Text(title).foregroundStyle(isOn ? color : .primary)
+            }
+            .font(.subheadline.weight(isOn ? .semibold : .regular))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(isOn ? color.opacity(0.18) : Color(.systemGray6), in: Capsule())
+            .overlay(Capsule().stroke(isOn ? color : .clear, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
     }
 
     private func placeRow(_ place: Place) -> some View {

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import CoreLocation
 
@@ -12,7 +13,8 @@ final class RoutePlannerViewModel: ObservableObject {
     @Published private(set) var categories: [Category] = []
     @Published private(set) var places: [Place] = []
     @Published private(set) var maxPlaces = 8
-    @Published var visibleCategoryIds: Set<Int> = []
+    /// nil = 全部分類；有值 = 只顯示這個分類
+    @Published private(set) var selectedCategoryId: Int?
     @Published private(set) var selectedPlaceIds: [Int] = []
 
     /// nil = 目前位置
@@ -25,7 +27,10 @@ final class RoutePlannerViewModel: ObservableObject {
 
     private var lastRequest: PlanRequest?
 
-    var visiblePlaces: [Place] { places.filter { visibleCategoryIds.contains($0.categoryId) } }
+    var visiblePlaces: [Place] {
+        guard let id = selectedCategoryId else { return places }
+        return places.filter { $0.categoryId == id }
+    }
     var selectablePlaces: [Place] { places.filter(\.selectable) }
 
     func load() async {
@@ -34,14 +39,14 @@ final class RoutePlannerViewModel: ObservableObject {
             categories = try await API.get("api/categories")
             places = try await API.get("api/places")
             maxPlaces = config.maxPlaces
-            visibleCategoryIds = Set(categories.map(\.id))
         } catch {
             alertMessage = "連不到後端：\(error.localizedDescription)"
         }
     }
 
-    func toggleCategory(_ category: Category) {
-        if visibleCategoryIds.remove(category.id) == nil { visibleCategoryIds.insert(category.id) }
+    /// 按某個分類 → 只顯示那個分類；再按一次或傳 nil → 顯示全部
+    func selectCategory(_ id: Int?) {
+        selectedCategoryId = (selectedCategoryId == id) ? nil : id
     }
 
     func toggleSelection(_ place: Place) {
