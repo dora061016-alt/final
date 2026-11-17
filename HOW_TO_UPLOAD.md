@@ -62,11 +62,29 @@ git config --global user.email "你註冊GitHub的email"
 
 **只放進自己負責的資料夾。**
 
+| 誰 | 放到哪個資料夾 | 放什麼 |
+|---|---|---|
+| **黃子瑄** | `backend/` | FastAPI 後端、貼文匯入、資料庫、帳號、路線 API |
+| **趙悅廷** | `ios/` | Xcode 專案：App 畫面、Share Extension、地圖與路線畫面 |
+| 趙孔瑞屏 | `ai/` | AI 分類、更正介面（已經放好了） |
+
+```
+final/
+├── ai/          ← 趙孔瑞屏（已完成，不用動）
+├── backend/     ← 黃子瑄 放這裡
+├── ios/         ← 趙悅廷 放這裡
+└── contract/    ← 共用的 JSON 格式，要改先在群組講
+```
+
 ### 黃子瑄 → `backend/`
 把 FastAPI 的程式複製進 `backend/` 資料夾。
 怎麼呼叫 AI 分類的程式，看 `backend/README.md`。
 
-### App（Xcode 專案）→ `ios/`
+### 趙悅廷 → `ios/`
+Xcode 只能在 Mac 上用，所以 Xcode 專案要在黃子瑄的 Mac 上建立或打開。
+`ios/` 裡已經有兩個寫好的畫面（`SavedPlacesMapView.swift`、`PlaceCorrectionView.swift`），
+加進 Xcode 專案的方法看 `ios/README.md`。
+
 新建 Xcode 專案時：
 1. 存檔位置選 `final/ios/` 這個資料夾
 2. ⚠️ 畫面下方有一個 **「Create Git repository on my Mac」**，**一定要取消勾選**
