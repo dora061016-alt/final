@@ -16,7 +16,17 @@
     "extractor": { "enum": ["ai", "rules"] },
     "model": { "type": ["string", "null"] },
     "processed_at": { "type": "string" },
-    "raw_file": { "type": "string" }
+    "updated_at": { "type": "string", "description": "使用者最後一次確認/修改的時間" },
+    "raw_file": { "type": "string" },
+    "removed_places": {
+      "type": "array",
+      "description": "使用者刪除的地點(AI 抓錯),保留做紀錄",
+      "items": {
+        "type": "object",
+        "required": ["at", "place"],
+        "properties": { "at": { "type": "string" }, "place": { "type": "object" } }
+      }
+    }
   },
   "$defs": {
     "place": {
@@ -58,7 +68,28 @@
         "ai_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "needs_review": { "type": "boolean" },
-        "review_reasons": { "type": "array", "items": { "type": "string" } }
+        "review_reasons": { "type": "array", "items": { "type": "string" } },
+        "user_confirmed": { "type": "boolean", "description": "使用者已確認或修改過" },
+        "corrections": {
+          "type": "array",
+          "description": "修改紀錄:保留 AI 原本的答案,可用來統計準確率",
+          "items": {
+            "type": "object",
+            "required": ["at", "action", "changes"],
+            "properties": {
+              "at": { "type": "string" },
+              "action": { "enum": ["confirm", "edit"] },
+              "changes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": ["from", "to"],
+                  "properties": { "from": {}, "to": {} }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

@@ -3,3 +3,5 @@ pydantic>=2
 requests
 python-dotenv
 jsonschema
+fastapi
+uvicorn

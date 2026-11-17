@@ -24,6 +24,7 @@ struct Place: Codable, Identifiable {
     let confidence: Double
     let needsReview: Bool
     let reviewReasons: [String]
+    let userConfirmed: Bool?    // 使用者確認/修改過(更正介面)
 
     var id: String { "\(name)|\(location?.lat ?? 0)|\(location?.lng ?? 0)" }
 
