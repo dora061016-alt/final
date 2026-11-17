@@ -246,6 +246,7 @@ TAG_KEYWORDS = [
 GENERIC_HASHTAG_WORDS = [
     "美食", "咖啡廳", "推薦", "打卡", "景點", "探店", "日常", "旅遊", "週末", "必吃",
     "必去", "台北", "新北", "台中", "台南", "高雄", "台灣", "instagood", "food", "travel",
+    "期間限定", "限定", "特典", "優惠", "活動", "新品", "開箱", "抽獎", "團購", "業配",
 ]
 
 ADDRESS_RE = re.compile(
@@ -381,19 +382,62 @@ def extract_places_rules(post: dict) -> Extraction:
     return _extract_single_place(post, text, caption)
 
 
+# 店名常見的結尾 / 字眼
+SHOP_WORD_RE = re.compile(
+    r"(店|館|坊|屋|堂|舖|鋪|亭|俱樂部|咖啡|食堂|餐廳|酒館|酒吧|拉麵|火鍋|燒肉|甜點|冰室|茶室|"
+    r"cafe|café|coffee|bistro|bar|kitchen|restaurant|bakery|club|brunch)(?=\s|$)",  # 要在詞的結尾
+    re.I,
+)
+# 像在聊天的句子,不是店名
+CHAT_WORD_RE = re.compile(r"今天|昨天|我|你|超|好吃|推薦|真的|覺得|吃到|大家|一定|喜歡|終於")
+HANDLE_RE = re.compile(r"^\s*@[\w.]+\s*$")
+SENTENCE_PUNCT_RE = re.compile(r"[！!？?，,。；;:：～~]")
+
+
+def _guess_name_line(caption: str) -> tuple[str, str]:
+    """
+    沒有 🔎📌 標示時,從貼文開頭幾行猜店名。回傳 (店名, 依據的那一行),猜不到回傳 ("", "")。
+    - 店家 IG 帳號(@xxx)的下一行,通常就是店名
+    - 店名常有「店、俱樂部、咖啡、Cafe…」這類字
+    - 店名很短,不會有「!、,。」這種句子的標點
+    """
+    best, best_line, best_score = "", "", 0
+    after_handle = False
+    lines = [l for l in caption.splitlines() if l.strip()][:10]
+    for line in lines:
+        if HANDLE_RE.match(line):
+            after_handle = True
+            continue
+        name = _clean_name(line)
+        bonus = 3 if after_handle else 0
+        after_handle = False
+        if (not name or len(name) > 30 or SENTENCE_PUNCT_RE.search(name)
+                or NOT_NAME_RE.match(name) or re.match(r"^[\d$]", name)
+                or ADDRESS_RE.search(name) or line.strip().startswith("#")
+                or CHAT_WORD_RE.search(name)):
+            continue
+        score = bonus + (2 if SHOP_WORD_RE.search(name) else 0) + (1 if re.search(r"[A-Z]{2,}", name) else 0)
+        if score > best_score:
+            best, best_line, best_score = name, line.strip(), score
+    return (best, best_line) if best_score >= 2 else ("", "")
+
+
 def _extract_single_place(post: dict, text: str, caption: str) -> Extraction:
-    """沒有標示時:用地點標籤或 hashtag 猜一家店。"""
+    """沒有標示時:用地點標籤、開頭的店名行、或 hashtag 猜一家店。"""
     hashtags = post.get("hashtags") or []
     if isinstance(hashtags, str):
         hashtags = hashtags.split()
     if not hashtags:  # 沒有另外給 hashtag 的話,從內文抓
         hashtags = re.findall(r"#([^\s#]+)", caption)
-    hashtags = [h.lstrip("#") for h in hashtags]
+    hashtags = [h.lstrip("#").rstrip("】」』)）]>,，。!！") for h in hashtags]
     location_tag = (post.get("location_tag") or post.get("location") or "").strip()
 
-    # 店名:地點標籤 > 非泛用的 hashtag
+    # 店名:地點標籤 > 開頭的店名行 > 非泛用的 hashtag
+    line_name, line_evidence = _guess_name_line(caption)
     if location_tag:
         name, confidence, evidence = location_tag, 0.8, f"地點標籤:{location_tag}"
+    elif line_name:
+        name, confidence, evidence = line_name, 0.65, line_evidence[:80]
     else:
         candidates = [h for h in hashtags if not _is_generic_hashtag(h)]
         if not candidates:
