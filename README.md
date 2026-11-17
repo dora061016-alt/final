@@ -12,6 +12,8 @@ final/
 └── contract/    共用 JSON 格式（大家都要遵守）
 ```
 
+> 第一次用 GitHub？看 [HOW_TO_UPLOAD.md](HOW_TO_UPLOAD.md)
+
 **規則**
 - 只改自己的資料夾；要動別人的，先在群組講
 - 要改 JSON 格式，先改 `contract/processed_post.schema.json` 並通知大家

@@ -1,10 +1,21 @@
 # 金鑰 —— 絕對不能上傳
 .env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.mobileprovision
 
 # Python 產生的暫存檔
 __pycache__/
 *.pyc
 *.tmp
+.venv/
+venv/
+
+# 資料庫檔(每個人電腦上的測試資料不同)
+*.db
+*.sqlite3
 
 # 失敗紀錄(每個人電腦上不同)
 ai/data/failed/
