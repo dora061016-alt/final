@@ -1,0 +1,143 @@
+import SwiftUI
+import CoreLocation
+
+// MARK: - 連線到 Python 後端
+
+enum API {
+    /// 模擬器跟後端在同一台 Mac：127.0.0.1
+    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8000
+    static var baseURL = URL(string: "http://127.0.0.1:8000")!
+
+    static func get<T: Decodable>(_ path: String) async throws -> T {
+        try await send(URLRequest(url: baseURL.appendingPathComponent(path)))
+    }
+
+    static func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        return try await send(request)
+    }
+
+    private static func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            // 後端錯誤格式：{"detail": "給使用者看的訊息"}
+            let message = (try? decoder.decode(ErrorBody.self, from: data))?.detail
+            throw APIError(message: message ?? "伺服器發生錯誤，請稍後再試。")
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private struct ErrorBody: Decodable { let detail: String }
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }()
+}
+
+struct APIError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+// MARK: - 後端回傳的資料（欄位定義見 backend/app/models.py）
+
+struct AppConfig: Decodable {
+    let maxPlaces: Int
+}
+
+struct Category: Decodable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let color: String
+}
+
+struct Place: Decodable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let categoryId: Int
+    let latitude: Double?
+    let longitude: Double?
+    let address: String?
+    let color: String
+    let selectable: Bool
+    let note: String?
+
+    var coordinate: CLLocationCoordinate2D? {
+        guard let latitude, let longitude else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
+struct PlannedRoute: Decodable {
+    let points: [RoutePoint]
+    let stopPlaceIds: [Int]
+    let stopCount: Int
+    let totalDistanceText: String
+    let googleMapsLinks: [MapLink]
+    let notes: [String]
+
+    var start: RoutePoint? { points.first { $0.kind == "start" } }
+    var stops: [RoutePoint] { points.filter { $0.kind == "stop" } }
+    var end: RoutePoint? { points.first { $0.kind == "end" } }
+}
+
+struct RoutePoint: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let latitude: Double
+    let longitude: Double
+    let kind: String          // "start" | "stop" | "end"
+    let label: String         // 起、1、2…、終
+    let color: String
+    let distanceText: String?
+    let navigationUrl: String?
+    let showOnMap: Bool
+
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
+struct MapLink: Decodable, Hashable {
+    let title: String
+    let url: String
+}
+
+// MARK: - 送給後端的請求
+
+struct Endpoint: Encodable, Hashable {
+    let type: String          // 起點："current_location" | "place"；終點："auto" | "return_to_start" | "place"
+    var latitude: Double? = nil
+    var longitude: Double? = nil
+    var placeId: Int? = nil
+}
+
+struct PlanRequest: Encodable {
+    let start: Endpoint
+    let end: Endpoint
+    var placeIds: [Int]
+    var optimize: Bool
+}
+
+// MARK: - 用 "#RRGGBB" 建立顏色
+
+extension Color {
+    init(hex: String) {
+        var value: UInt64 = 0
+        Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))).scanHexInt64(&value)
+        self.init(red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255)
+    }
+}
