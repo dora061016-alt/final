@@ -5,16 +5,10 @@
 格式與資料表相同，組員可以照這個格式提供真資料。
 """
 
-# 分類與 ai/catogorization.py 的 CATEGORIES 相同（組員約定的 6 個固定分類）
-# 甜點、下午茶依 AI 的規則歸在「咖啡廳」
-MOCK_CATEGORIES = [
-    {"id": 1, "name": "餐廳", "color": "#E4572E"},
-    {"id": 2, "name": "咖啡廳", "color": "#8B5E3C"},
-    {"id": 3, "name": "拍照景點", "color": "#2E86AB"},
-    {"id": 4, "name": "戶外自然", "color": "#3A9D5D"},
-    {"id": 5, "name": "逛街購物", "color": "#6A4C93"},
-    {"id": 6, "name": "其他", "color": "#8E8E93"},
-]
+from .config import CATEGORIES
+
+# 分類用 config.py 的 6 個固定分類；甜點、下午茶依 AI 的規則歸在「咖啡廳」
+MOCK_CATEGORIES = CATEGORIES
 
 MOCK_PLACES = [
     {"id": 1, "name": "小巷拉麵", "category_id": 1, "latitude": 24.8040, "longitude": 120.9668,

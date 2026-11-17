@@ -5,8 +5,9 @@ import CoreLocation
 
 enum API {
     /// 模擬器跟後端在同一台 Mac：127.0.0.1
-    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8000
-    static var baseURL = URL(string: "http://127.0.0.1:8000")!
+    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8001
+    /// 8001 是路線規劃後端（backend/app），它會再去 8000 的 finalproject1.py 拿店家
+    static var baseURL = URL(string: "http://127.0.0.1:8001")!
 
     static func get<T: Decodable>(_ path: String) async throws -> T {
         try await send(URLRequest(url: baseURL.appendingPathComponent(path)))
