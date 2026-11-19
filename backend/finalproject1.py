@@ -108,7 +108,7 @@ def init_db():
                 lat REAL,          -- 緯度
                 lng REAL,          -- 經度
                 place_types TEXT,  -- Google 回傳的地點類型（JSON 陣列）
-                geo_status TEXT,   -- 查座標結果：null 查詢中 / ok / not_found / from_link / manual
+                geo_status TEXT,   -- 查座標結果：null 查詢中 / ok / approx 大概位置（只到巷弄或路段）/ not_found / from_link / manual
                 created_at TEXT
             )
         """)
@@ -429,7 +429,13 @@ def geocode_place(place_id: int):
             queries.append((f'{row["name"]} {row["area"]}', True))
         queries.append((row["name"], True))
 
-    for q, check_name in queries:
+    # 最後手段：OpenStreetMap 幾乎沒有台灣的門牌，完整地址常常查不到。
+    # 把地址縮短到巷弄、路段再查，找到的是「大概的位置」（geo_status = approx），
+    # 會出現在修正畫面讓使用者確認。
+    if row["address"]:
+        queries += [(q, False, "approx") for q in approx_address_queries(row["address"])]
+
+    for q, check_name, *status in queries:
         result = geocode(q)
         if not result:
             continue
@@ -440,9 +446,36 @@ def geocode_place(place_id: int):
         result.pop("matched_name")
         if row["address"]:  # 已經有地址（AI 從內文抄的）就保留，只補座標
             result.pop("address")
-        update_place(place_id, geo_status="ok", **result)
+        update_place(place_id, geo_status=status[0] if status else "ok", **result)
         return
     update_place(place_id, geo_status="not_found")
+
+
+ROAD_RE = re.compile(r"路|街|大道|段|巷")
+
+
+def approx_address_queries(address: str, limit: int = 4) -> list:
+    """
+    把地址縮短成查得到的樣子，由精準到粗略：
+        台北市大安區忠孝東路四段170巷6弄20號3樓
+        → 台北市大安區忠孝東路四段170巷6弄 → 台北市忠孝東路四段170巷6弄
+        → 台北市大安區忠孝東路四段170巷   → …… → 台北市忠孝東路四段
+    （OSM 的行政區界線常跟地址不一樣，所以每一層都再試一次「不帶區」的版本）
+    """
+    a = re.sub(r"\s+", "", address)
+    a = re.sub(r"[（(].*$", "", a)                                   # 括號後面的補充說明
+    a = re.sub(r"\d+(?:[-之]\d+)?號.*$|\d+(?:[-之]\d+)?$", "", a)    # 門牌（含 11-3號、11之3號）和後面的樓層
+    levels = [a]
+    for pattern in (r"\d+弄$", r"\d+巷$"):
+        if re.search(pattern, levels[-1]):
+            levels.append(re.sub(pattern, "", levels[-1]))
+    out = []
+    for level in levels:
+        no_district = re.sub(r"([市縣])[一-鿿]{1,3}[區鄉鎮市]", r"\1", level)
+        for q in (level, no_district):
+            if q and q not in out and q != address and ROAD_RE.search(q):
+                out.append(q)
+    return out[:limit] if len(out) <= limit else out[:limit - 1] + [out[-1]]  # 一定留最粗的「路段」
 
 
 # ======================= API =======================
@@ -533,7 +566,7 @@ def list_items(pending: bool = False, needs_input: bool = False):
     elif needs_input:
         sql += (
             " WHERE ai_status = 'failed'"
-            " OR id IN (SELECT item_id FROM places WHERE geo_status = 'not_found')"
+            " OR id IN (SELECT item_id FROM places WHERE geo_status IN ('not_found', 'approx'))"
         )
     with get_conn() as conn:
         rows = conn.execute(sql + " ORDER BY id DESC").fetchall()

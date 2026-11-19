@@ -28,7 +28,8 @@ struct SharedPost: Decodable, Identifiable {
 
     var displayText: String { pageDescription ?? pageTitle ?? text ?? url ?? "（沒有內文）" }
     var aiFailed: Bool { aiStatus == "failed" }
-    var placesToFix: [SavedPlace] { places.filter { $0.geoStatus == "not_found" } }
+    /// 地圖查不到（not_found），或只找到大概位置（approx，只到巷弄或路段）的店家
+    var placesToFix: [SavedPlace] { places.filter { $0.geoStatus == "not_found" || $0.geoStatus == "approx" } }
 }
 
 struct SavedPlace: Decodable, Identifiable {
@@ -100,8 +101,13 @@ struct NeedsInputListView: View {
                             Button {
                                 editing = EditTarget(post: post, place: place)
                             } label: {
-                                Label("\(place.name)：地圖上找不到，點這裡修正", systemImage: "mappin.slash")
-                                    .foregroundStyle(.orange)
+                                if place.geoStatus == "approx" {
+                                    Label("\(place.name)：位置是大概的，點這裡確認", systemImage: "mappin.and.ellipse")
+                                        .foregroundStyle(.orange)
+                                } else {
+                                    Label("\(place.name)：地圖上找不到，點這裡修正", systemImage: "mappin.slash")
+                                        .foregroundStyle(.orange)
+                                }
                             }
                         }
                     } header: {
@@ -228,7 +234,9 @@ struct PlaceCorrectionView: View {
                 } footer: {
                     Text(pin == nil
                          ? "點地圖標出位置；不標的話，後端會用店名和地區自動再查一次"
-                         : "位置不對的話，點地圖上正確的地方")
+                         : place?.geoStatus == "approx"
+                           ? "這是用地址找到的大概位置（只到巷弄或路段）。點地圖上正確的地方，或直接按儲存確認"
+                           : "位置不對的話，點地圖上正確的地方")
                 }
 
                 if let errorMessage {
@@ -269,7 +277,8 @@ struct PlaceCorrectionView: View {
             if trimmedName != place.name { body.name = trimmedName }
             if areaValue != (place.area ?? "") { body.area = areaValue }
             if category != place.category { body.category = category }
-            if let pin, pin.latitude != place.lat || pin.longitude != place.lng {
+            // 大概位置（approx）：使用者按儲存就代表確認位置，一定要送座標，後端才會改成 manual
+            if let pin, place.geoStatus == "approx" || pin.latitude != place.lat || pin.longitude != place.lng {
                 body.lat = pin.latitude
                 body.lng = pin.longitude
             }

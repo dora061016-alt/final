@@ -62,7 +62,7 @@
 
 | `address` | AI 或後端 | 內文有寫就由 AI 傳；沒傳的話後端會自動查 |
 | `lat` `lng` | 後端自動 | 店家一寫入就自動查，不用自己查 |
-| `geo_status` | 後端自動 | `null` 查詢中／`ok` 查到了／`not_found` 查不到／`from_link` 從 Google Maps 連結取得／`manual` 手動給的 |
+| `geo_status` | 後端自動 | `null` 查詢中／`ok` 查到了／`approx` 只找到大概位置（巷弄或路段，要讓使用者確認）／`not_found` 查不到／`from_link` 從 Google Maps 連結取得／`manual` 手動給的 |
 
 ---
 
@@ -116,7 +116,8 @@ AI 判斷失敗、或有店家地圖查不到的貼文，用這個拿：
 GET /items?needs_input=true
 ```
 
-判斷哪一種情況：`ai_status` 是 `failed` 代表要新增店家；否則看 `places` 裡 `geo_status` 是 `not_found` 的店家，讓使用者修改。
+判斷哪一種情況：`ai_status` 是 `failed` 代表要新增店家；否則看 `places` 裡 `geo_status` 是 `not_found`（查不到）或 `approx`（大概位置）的店家，讓使用者修改或確認。
+使用者確認大概位置時，用 `PATCH /places/{id}` 送 `lat`、`lng`，`geo_status` 會變成 `manual`。
 
 **新增店家**（AI 判斷失敗時）：
 
@@ -185,7 +186,7 @@ POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連�
 
 ## 目前的限制
 
-- 查座標暫時用免費的 OpenStreetMap，**小店常常查不到**（會是 `not_found`），有地址的成功率比較高。之後換成 Google Places 會好很多，換的時候 API 用法都不變。
+- 查座標暫時用免費的 OpenStreetMap。**OSM 幾乎沒有台灣的門牌資料**，完整地址通常查不到；查詢順序是：完整地址 → 店名＋地區 → 只用店名 → 地址縮短到巷弄／路段（這一步得到的是 `approx` 大概位置）。之後換成 Google Places 會好很多，換的時候 API 用法都不變。
 - 兩篇貼文介紹同一家店時，目前會存成兩家店。
 - 查座標時會檢查城市：貼文寫「新竹市」，查到台南的同名地點會被丟掉（例如東門城新竹、台南都有）。
 - 還沒有帳號系統，所有人的資料混在一起。
