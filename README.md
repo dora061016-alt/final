@@ -19,6 +19,7 @@ final/
 - 6 個固定分類定義在 `backend/app/config.py`，要改三邊（AI、後端、App）都要一起改
 - 金鑰、密碼放在最外層的 `.env`（不會被上傳），範本見 `.env.example`
 - 每次開始寫之前先 **Pull**，寫完 **Commit → Push**
+- 改到資料格式（API、Swift 的資料結構、分類）之後，上傳前先跑 `py tools/check_formats.py`，它會自動檢查 AI、後端、App 三邊的格式還對不對得上（Mac：`python3 tools/check_formats.py`）
 
 ## 第一次設定
 

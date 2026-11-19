@@ -230,8 +230,9 @@ def extract_places(post: dict) -> Extraction:
 # 分類關鍵字:出現越多次,越可能是那個分類
 CATEGORY_KEYWORDS = {
     "咖啡廳": ["咖啡", "cafe", "café", "coffee", "拿鐵", "手沖", "甜點", "下午茶", "蛋糕", "不限時"],
-    "餐廳": ["餐廳", "美食", "好吃", "義大利麵", "拉麵", "火鍋", "燒肉", "早午餐", "小吃", "酒吧", "bistro", "restaurant", "osteria"],
-    "拍照景點": ["拍照", "打卡", "網美", "夜景", "裝置藝術", "ig景點", "好拍"],
+    "餐廳": ["餐廳", "美食", "好吃", "義大利麵", "拉麵", "火鍋", "鍋物", "燒肉", "和牛", "牛排", "早午餐", "小吃",
+            "酒吧", "套餐", "訂位", "菜單", "bistro", "restaurant", "osteria"],
+    "拍照景點": ["拍照", "打卡", "網美", "夜景", "裝置藝術", "ig景點", "好拍", "古蹟", "老街", "寺廟", "觀景台"],
     "逛街購物": ["選物", "市集", "商店", "百貨", "購物", "逛街", "古著", "文創"],
     "戶外自然": ["步道", "登山", "爬山", "公園", "海邊", "沙灘", "露營", "瀑布", "森林", "湖"],
 }
@@ -296,9 +297,35 @@ def _area_from(text: str) -> tuple[str, str]:
     return (city.group(1) if city else "", district.group(1) if district else "")
 
 
-def _category_of(text: str) -> str:
-    lower = text.lower()
+# 店名本身的線索：店名有「咖啡」幾乎一定是咖啡廳，比內文關鍵字準
+NAME_CATEGORY_HINTS = {
+    "咖啡廳": ["咖啡", "cafe", "café", "coffee", "甜點", "茶室", "冰室", "bakery", "烘焙"],
+    "餐廳": ["餐廳", "食堂", "麵", "鍋", "燒肉", "牛排", "小吃", "俱樂部", "酒館", "bistro", "kitchen",
+            "restaurant", "osteria", "trattoria", "飯", "壽司", "居酒屋"],
+    "拍照景點": ["古蹟", "老街", "觀景台", "博物館", "美術館", "車站", "城隍廟"],
+    "戶外自然": ["步道", "公園", "海邊", "海灘", "沙灘", "瀑布", "森林", "農場", "濕地", "漁港", "國家公園"],
+    "逛街購物": ["百貨", "商場", "購物中心", "市集", "選物", "書店", "outlet"],
+}
+
+
+# 只有在店名「結尾」才算的單一字（「十八尖山」是山，「山腳咖啡」不是）
+NAME_SUFFIX_HINTS = {
+    "拍照景點": ("城", "廟", "寺", "宮", "塔", "橋"),
+    "戶外自然": ("山", "海", "湖", "溪", "島", "岬"),
+}
+
+
+def _category_of(text: str, name: str = "") -> str:
+    """店名的線索算 3 分，內文關鍵字每出現一次算 1 分。"""
+    lower, name_lower = text.lower(), name.lower()
     scores = {cat: sum(lower.count(k.lower()) for k in kws) for cat, kws in CATEGORY_KEYWORDS.items()}
+    for cat, kws in NAME_CATEGORY_HINTS.items():
+        if any(k in name_lower for k in kws):
+            scores[cat] = scores.get(cat, 0) + 3
+    bare = name_lower.strip()
+    for cat, ends in NAME_SUFFIX_HINTS.items():
+        if bare.endswith(ends):
+            scores[cat] = scores.get(cat, 0) + 3
     best = max(scores, key=scores.get)
     return best if scores[best] > 0 else ""
 
@@ -372,7 +399,7 @@ def extract_places_rules(post: dict) -> Extraction:
                 city=city,
                 district=district,
                 address_hint=p["address"],
-                category=_category_of(block) or overall_category,
+                category=_category_of(block, p["name"]) or overall_category,
                 tags=[t for t in TAG_KEYWORDS if t in block][:5],
                 confidence=0.85 if p["address"] else 0.7,
                 evidence=p["lines"][0].strip()[:80],
@@ -456,11 +483,8 @@ def _extract_single_place(post: dict, text: str, caption: str) -> Extraction:
     city_match = CITY_RE.search(address_hint or caption)
     district_match = DISTRICT_RE.search(address_hint or caption)
 
-    # 分類:數關鍵字
-    lower = text.lower()
-    scores = {cat: sum(lower.count(k.lower()) for k in kws) for cat, kws in CATEGORY_KEYWORDS.items()}
-    best = max(scores, key=scores.get)
-    category = best if scores[best] > 0 else "其他"
+    # 分類:店名線索 + 內文關鍵字
+    category = _category_of(text, name) or "其他"
 
     tags = [t for t in TAG_KEYWORDS if t in text][:5]
 
