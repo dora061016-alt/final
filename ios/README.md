@@ -2,12 +2,15 @@
 
 這個資料夾放 Xcode 專案與 App 畫面。需要 iOS 17 以上。
 
+> **想在 iPhone 上看到 App**：照 [RUN_ON_IPHONE.md](RUN_ON_IPHONE.md) 一步一步做。
+
 ## 目前的畫面
 
 | 資料夾 | 負責人 | 內容 |
 |---|---|---|
 | `RoutePlanning/` | 趙悅廷 | 地圖（店家標記、分類篩選）與路線規劃；`APIClient.swift` 是全 App 共用的連線工具 |
 | `Correction/` | 趙孔瑞屏 | 更正介面：AI 看不出店名、或地圖查不到的店家，讓使用者修正 / 新增 / 刪除 |
+| `App/` | 全組 | App 入口 `Group15App.swift`：把各畫面組成下方分頁 |
 
 **加進 Xcode 專案**：左邊專案列表按右鍵 → **Add Files to "專案名稱"** → 選資料夾。
 `Correction/` 會用到 `RoutePlanning/APIClient.swift` 裡的 `API`、`Category`、`Color(hex:)`，兩個要一起加。

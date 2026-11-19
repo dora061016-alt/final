@@ -128,8 +128,7 @@ python -m venv .venv
    - `App Transport Security Settings` → `Allows Local Networking` = YES（允許連到 http 的本機後端）
 5. 模擬器定位：Features → Location → Custom Location，填 `24.7961, 120.9967`（清大）
 
-**用實機測試**：把 `APIClient.swift` 的 `API.baseURL` 改成執行後端那台電腦的區網 IP（例如 `http://192.168.1.10:8001`），手機和電腦要在同一個 Wi-Fi。如果連不上，開發期間可以暫時把 `Allows Arbitrary Loads` 設成 YES。
-黃子瑄的後端只要開在 127.0.0.1 就好，手機只連 8001，8001 會在同一台電腦上幫忙去 8000 拿資料。
+**用實機測試**：完整步驟見 [ios/RUN_ON_IPHONE.md](../RUN_ON_IPHONE.md)。`APIClient.swift` 會自動判斷：模擬器連 `127.0.0.1:8000`，真機連 `#else` 那行的 IP（改成 Mac 的區網 IP），後端要用 `--host 0.0.0.0` 啟動，手機和 Mac 要在同一個 Wi-Fi。
 
 ## 跟其他組員的資料怎麼對應
 

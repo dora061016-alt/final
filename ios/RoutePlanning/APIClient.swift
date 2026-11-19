@@ -4,11 +4,16 @@ import CoreLocation
 // MARK: - 連線到 Python 後端
 
 enum API {
-    /// 模擬器跟後端在同一台 Mac：127.0.0.1
-    /// 用實機測試：改成執行後端那台電腦的區網 IP，例如 http://192.168.1.10:8000
     /// 8000 = finalproject1.py，路線規劃（/api/...）已經掛在上面，更正畫面的 /items、/places 也在這裡。
     /// 只單獨測路線規劃（backend/app 開在 8001）時才改成 8001。
+    #if targetEnvironment(simulator)
+    /// 模擬器跟後端在同一台 Mac：127.0.0.1
     static var baseURL = URL(string: "http://127.0.0.1:8000")!
+    #else
+    /// 真的 iPhone：⚠️ 改成執行後端那台 Mac 的區網 IP（系統設定 → Wi-Fi → 詳細資訊 → IP 位址）
+    /// 手機和 Mac 要連同一個 Wi-Fi，後端要用 --host 0.0.0.0 啟動
+    static var baseURL = URL(string: "http://192.168.1.10:8000")!
+    #endif
 
     /// path 可以帶查詢參數，例如 "items?needs_input=true"
     static func url(_ path: String) -> URL {
