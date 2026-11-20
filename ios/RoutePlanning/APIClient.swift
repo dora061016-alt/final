@@ -96,6 +96,7 @@ struct Place: Decodable, Identifiable, Hashable {
     let id: Int
     let name: String
     let categoryId: Int
+    let categoryName: String?     // 「咖啡廳」，給搜尋用
     let latitude: Double?
     let longitude: Double?
     let address: String?

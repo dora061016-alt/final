@@ -42,6 +42,11 @@ struct RoutePlannerView: View {
                         }
                     }
                     Section("選擇地點（已選 \(vm.selectedPlaceIds.count)/\(vm.maxPlaces)）") {
+                        if vm.visiblePlaces.isEmpty && !vm.searchText.isEmpty {
+                            Text("找不到「\(vm.searchText)」，換個關鍵字，或檢查上面的分類有沒有勾")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                         ForEach(vm.visiblePlaces) { place in
                             placeRow(place)
                                 .contentShape(Rectangle())
@@ -49,9 +54,13 @@ struct RoutePlannerView: View {
                         }
                     }
                 }
+                .refreshable { await vm.load() }   // 下拉重新整理：拿到新分享進來的店家
             }
             .navigationTitle("路線規劃")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $vm.searchText,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "搜尋店名、地址、分類（例：咖啡 大安）")
             .safeAreaInset(edge: .bottom) {
                 Button {
                     Task { showResult = await vm.plan(currentLocation: location.coordinate) }

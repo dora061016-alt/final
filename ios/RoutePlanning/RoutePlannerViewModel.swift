@@ -23,9 +23,29 @@ final class RoutePlannerViewModel: ObservableObject {
     @Published var alertMessage: String?
     @Published private(set) var isLoading = false
 
+    /// 搜尋框的文字（店名、地址、分類）
+    @Published var searchText = ""
+
     private var lastRequest: PlanRequest?
 
-    var visiblePlaces: [Place] { places.filter { visibleCategoryIds.contains($0.categoryId) } }
+    /// 地圖和清單顯示的店家：分類有勾 ＋ 符合搜尋
+    var visiblePlaces: [Place] {
+        places.filter { visibleCategoryIds.contains($0.categoryId) && matchesSearch($0) }
+    }
+
+    /// 用空白分開的每個關鍵字都要符合（例如「咖啡 大安」）；不分大小寫，台／臺 視為一樣
+    private func matchesSearch(_ place: Place) -> Bool {
+        let keywords = Self.normalize(searchText).split(separator: " ").map(String.init)
+        guard !keywords.isEmpty else { return true }
+        let haystack = Self.normalize([place.name, place.address ?? "", place.categoryName ?? ""].joined(separator: " "))
+        return keywords.allSatisfy { haystack.contains($0) }
+    }
+
+    private static func normalize(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .replacingOccurrences(of: "臺", with: "台")
+            .trimmingCharacters(in: .whitespaces)
+    }
     var selectablePlaces: [Place] { places.filter(\.selectable) }
 
     func load() async {
@@ -34,7 +54,11 @@ final class RoutePlannerViewModel: ObservableObject {
             categories = try await API.get("api/categories")
             places = try await API.get("api/places")
             maxPlaces = config.maxPlaces
-            visibleCategoryIds = Set(categories.map(\.id))
+            // 第一次載入才全選；下拉重新整理時保留使用者勾的分類
+            if visibleCategoryIds.isEmpty { visibleCategoryIds = Set(categories.map(\.id)) }
+            // 重新整理後，已經被刪掉的店家不要留在「已選」裡
+            let ids = Set(places.map(\.id))
+            selectedPlaceIds.removeAll { !ids.contains($0) }
         } catch {
             alertMessage = "連不到後端：\(error.localizedDescription)"
         }
