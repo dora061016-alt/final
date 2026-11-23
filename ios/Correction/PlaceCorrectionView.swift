@@ -10,6 +10,9 @@
 //   DELETE places/{id}                刪除店家（AI 抓錯）
 //   POST   items/{id}/places          AI 看不出店名時，使用者自己新增
 //   DELETE items/{id}                 整篇不是景點，刪掉
+//
+// 找位置：用 iPhone 內建的 Apple 地圖搜尋（MKLocalSearch，MapKit 內建、免費、不用金鑰），
+// 用店名＋地區列出候選，使用者點一個就好；都不對再自己點地圖。
 
 import SwiftUI
 import MapKit
@@ -53,6 +56,7 @@ struct SavedPlace: Decodable, Identifiable {
 struct PlaceInput: Encodable {
     var name: String?
     var area: String?
+    var address: String?
     var category: String?
     var lat: Double?
     var lng: Double?
@@ -150,6 +154,10 @@ struct PlaceCorrectionView: View {
     @State private var area: String
     @State private var category: String
     @State private var pin: CLLocationCoordinate2D?
+    @State private var pickedAddress: String?          // 從 Apple 地圖候選選的地址
+    @State private var candidates: [AppleMapCandidate] = []
+    @State private var pickedCandidateId: String?
+    @State private var isSearching = false
     @State private var camera: MapCameraPosition
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -215,6 +223,8 @@ struct PlaceCorrectionView: View {
                     }
                 }
 
+                appleMapsSection
+
                 Section {
                     MapReader { proxy in
                         Map(position: $camera) {
@@ -224,7 +234,11 @@ struct PlaceCorrectionView: View {
                             }
                         }
                         .onTapGesture { point in
-                            if let coordinate = proxy.convert(point, from: .local) { pin = coordinate }
+                            if let coordinate = proxy.convert(point, from: .local) {
+                                pin = coordinate
+                                pickedCandidateId = nil      // 自己點的位置，不是候選
+                                pickedAddress = nil
+                            }
                         }
                     }
                     .frame(height: 240)
@@ -255,6 +269,12 @@ struct PlaceCorrectionView: View {
                     }
                 }
             }
+            // 店名或地區改了，停 0.5 秒後重新用 Apple 地圖搜尋
+            .task(id: "\(trimmedName)|\(area)") {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                await searchAppleMaps()
+            }
             .navigationTitle(place == nil ? "新增景點" : "修正景點")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -269,6 +289,60 @@ struct PlaceCorrectionView: View {
         }
     }
 
+    // MARK: Apple 地圖搜尋
+
+    private var appleMapsSection: some View {
+        Section {
+            if isSearching {
+                HStack { ProgressView(); Text("用 Apple 地圖找「\(trimmedName)」…") }
+            } else if trimmedName.isEmpty {
+                Text("先填店名，就會自動在 Apple 地圖上找").foregroundStyle(.secondary)
+            } else if candidates.isEmpty {
+                Text("Apple 地圖找不到，試試改店名（例如去掉分店名）、填地區，或在下面地圖上自己點")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(candidates) { candidate in
+                Button { pick(candidate) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(candidate.name).foregroundStyle(.primary)
+                            if let address = candidate.address {
+                                Text(address).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: pickedCandidateId == candidate.id ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(pickedCandidateId == candidate.id ? Color.accentColor : .secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("Apple 地圖找到的地點")
+        } footer: {
+            Text("點一個正確的，再按右上角「儲存」")
+        }
+    }
+
+    private func pick(_ candidate: AppleMapCandidate) {
+        pickedCandidateId = candidate.id
+        pin = candidate.coordinate
+        pickedAddress = candidate.address
+        camera = .region(MKCoordinateRegion(center: candidate.coordinate,
+                                            latitudinalMeters: 800, longitudinalMeters: 800))
+    }
+
+    private func searchAppleMaps() async {
+        guard !trimmedName.isEmpty else { candidates = []; return }
+        isSearching = true
+        defer { isSearching = false }
+        let areaValue = area.trimmingCharacters(in: .whitespaces)
+        // 先用「店名 地區」，找不到再只用店名
+        var found: [AppleMapCandidate] = []
+        if !areaValue.isEmpty { found = await AppleMaps.search("\(trimmedName) \(areaValue)") }
+        if found.isEmpty { found = await AppleMaps.search(trimmedName) }
+        candidates = found
+    }
+
     private func save() {
         let areaValue = area.trimmingCharacters(in: .whitespaces)
         if let place {
@@ -281,10 +355,12 @@ struct PlaceCorrectionView: View {
             if let pin, place.geoStatus == "approx" || pin.latitude != place.lat || pin.longitude != place.lng {
                 body.lat = pin.latitude
                 body.lng = pin.longitude
+                body.address = pickedAddress     // 選了 Apple 地圖的候選，順便存它的地址
             }
             run { let _: SavedPlace = try await API.patch("places/\(place.id)", body: body) }
         } else {
             let input = PlaceInput(name: trimmedName, area: areaValue.isEmpty ? nil : areaValue,
+                                   address: pickedAddress,
                                    category: category, lat: pin?.latitude, lng: pin?.longitude)
             run {
                 let _: SharedPost = try await API.post("items/\(post.id)/places",
@@ -305,6 +381,39 @@ struct PlaceCorrectionView: View {
                 errorMessage = error.localizedDescription
             }
             isSaving = false
+        }
+    }
+}
+
+// MARK: - Apple 地圖搜尋（MKLocalSearch）
+
+struct AppleMapCandidate: Identifiable {
+    let id: String
+    let name: String
+    let address: String?
+    let coordinate: CLLocationCoordinate2D
+}
+
+enum AppleMaps {
+    /// 整個台灣的範圍，讓 Apple 地圖優先找台灣的地點
+    private static let taiwan = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 23.7, longitude: 121.0),
+        span: MKCoordinateSpan(latitudeDelta: 4.0, longitudeDelta: 3.0))
+
+    /// 用一段文字（店名＋地區）找地點，最多回傳 5 個；出錯或找不到就回傳空陣列
+    static func search(_ query: String, limit: Int = 5) async -> [AppleMapCandidate] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.region = taiwan
+        request.resultTypes = [.pointOfInterest, .address]
+        guard let response = try? await MKLocalSearch(request: request).start() else { return [] }
+        return response.mapItems.prefix(limit).enumerated().map { index, item in
+            let placemark = item.placemark
+            return AppleMapCandidate(
+                id: "\(index)-\(placemark.coordinate.latitude),\(placemark.coordinate.longitude)",
+                name: item.name ?? query,
+                address: placemark.title,
+                coordinate: placemark.coordinate)
         }
     }
 }
