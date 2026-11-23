@@ -9,10 +9,11 @@ from .domain import PlannedRoute, Point
 from .geo import format_distance
 from .models import (
     AppConfig, Category, CurrentLocationStart, MapLink, Place, PlaceEnd, PlaceOut,
-    PlanRequest, ReturnToStartEnd, RouteOut, RoutePointOut,
+    PlaceSearchOut, PlanRequest, ReturnToStartEnd, RouteOut, RoutePointOut,
 )
 from .planner import EndMode
 from .repository import PlaceRepository
+from .search import search
 
 
 class RoutePlanningError(Exception):
@@ -50,6 +51,15 @@ class RouteService:
                 note=None if place.has_coordinate else "尚無座標，無法加入路線",
             ))
         return result
+
+    def search_places(self, query: str) -> list[PlaceSearchOut]:
+        """關鍵字搜尋，結果照相關程度排序（店名 > 分類 > 地址 > 貼文；同義詞分數較低）"""
+        places = {p.id: p for p in self.list_places()}
+        hits = search(self.repository.get_search_docs(), query)
+        return [
+            PlaceSearchOut(**places[h.place_id].model_dump(), score=h.score, match_reason=h.reason)
+            for h in hits if h.place_id in places
+        ]
 
     # ------------------------------------------------------------------
     # 規劃路線

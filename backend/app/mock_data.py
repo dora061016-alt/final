@@ -38,3 +38,11 @@ MOCK_PLACES = [
     {"id": 13, "name": "IG 神秘甜點店", "category_id": 2, "latitude": None, "longitude": None,
      "source_url": "https://www.instagram.com/p/mock13"},
 ]
+
+# 假的貼文內文（測試搜尋用）：搜尋除了店名，也會看貼文寫了什麼
+MOCK_POSTS = {
+    1: "巷子裡的豚骨拉麵，湯頭超濃，加麵免費",
+    4: "護城河旁的小咖啡店，手沖很穩，還有自家做的檸檬塔",
+    9: "南寮漁港的魚市場，現切刺身一盤 200，海鮮丼也很大碗",
+    11: "古早味雪花冰，芒果季限定",
+}

@@ -148,6 +148,7 @@ PATCH /places/{place_id}
 GET  /api/config                 設定值（地點上限等）
 GET  /api/categories             6 個分類（含 id、顏色）
 GET  /api/places                 店家清單：latitude / longitude / category_id / color / selectable
+GET  /api/places/search?q=生魚片   搜尋：店名、分類、地址、貼文內文＋相關詞，照相關程度排序，多 score / match_reason
 POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連結
 ```
 
@@ -180,6 +181,7 @@ POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連�
 | GET | `/api/config` | 路線規劃：設定值 |
 | GET | `/api/categories` | 路線規劃：6 個分類（含顏色） |
 | GET | `/api/places` | 路線規劃：店家清單（轉換後的格式） |
+| GET | `/api/places/search?q=` | 搜尋店家（貼文內文、相關詞，例如 生魚片 → 刺身、漁港），欄位同上，多 `score`、`match_reason` |
 | POST | `/api/routes/plan` | 路線規劃：排出順序、產生 Google Maps 連結 |
 
 ---

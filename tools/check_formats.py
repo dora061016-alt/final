@@ -173,6 +173,8 @@ try:
     decode("GET api/categories", requests.get(f"{B}/api/categories").json(), "[Category]", structs)
     api_places = requests.get(f"{B}/api/places").json()
     decode("GET api/places", api_places, "[Place]", structs)
+    search_hits = requests.get(f"{B}/api/places/search", params={"q": api_places[0]["name"]}).json()
+    decode("GET api/places/search", search_hits, "[SearchResult]", structs)
     decode("GET items?needs_input=true", requests.get(f"{B}/items?needs_input=true").json(), "[SharedPost]", structs)
     decode("GET items", requests.get(f"{B}/items").json(), "[SharedPost]", structs)
 

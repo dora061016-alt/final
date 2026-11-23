@@ -20,7 +20,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
-from .models import AppConfig, Category, PlaceOut, PlanRequest, RouteOut
+from .models import AppConfig, Category, PlaceOut, PlaceSearchOut, PlanRequest, RouteOut
 from .repository import PlaceRepository, PlacesUnavailableError, make_repository
 from .service import RouteService, RoutePlanningError
 
@@ -63,6 +63,14 @@ def list_places(
     service: RouteService = Depends(get_service),
 ):
     return service.list_places(category_ids)
+
+
+@router.get("/api/places/search", response_model=list[PlaceSearchOut], summary="搜尋店家（店名、地址、分類、貼文內文、相關詞）")
+def search_places(
+    q: str = Query(description="關鍵字，用空白分開代表都要符合，例如「生魚片」或「咖啡 大安」"),
+    service: RouteService = Depends(get_service),
+):
+    return service.search_places(q)
 
 
 @router.post("/api/routes/plan", response_model=RouteOut, summary="規劃路線")

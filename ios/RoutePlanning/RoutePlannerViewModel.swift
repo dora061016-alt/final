@@ -28,12 +28,43 @@ final class RoutePlannerViewModel: ObservableObject {
 
     private var lastRequest: PlanRequest?
 
-    /// 地圖和清單顯示的店家：分類有勾 ＋ 符合搜尋
+    /// 後端搜尋結果：店家 id → (排名, 為什麼找到)。nil = 沒在搜尋，或後端連不到改用本機比對
+    @Published private(set) var searchHits: [Int: (rank: Int, reason: String)]?
+
+    /// 地圖和清單顯示的店家：分類有勾 ＋ 符合搜尋（有搜尋時照相關程度排序）
     var visiblePlaces: [Place] {
-        places.filter { visibleCategoryIds.contains($0.categoryId) && matchesSearch($0) }
+        let shown = places.filter { visibleCategoryIds.contains($0.categoryId) }
+        guard !searchText.trimmingCharacters(in: .whitespaces).isEmpty else { return shown }
+        if let hits = searchHits {
+            return shown.filter { hits[$0.id] != nil }.sorted { hits[$0.id]!.rank < hits[$1.id]!.rank }
+        }
+        return shown.filter(matchesSearch)
     }
 
-    /// 用空白分開的每個關鍵字都要符合（例如「咖啡 大安」）；不分大小寫，台／臺 視為一樣
+    /// 清單上顯示「為什麼找到這家」，例如「貼文提到「刺身」（和「生魚片」相關）」
+    func matchReason(for place: Place) -> String? {
+        searchHits?[place.id]?.reason
+    }
+
+    /// 搜尋：交給後端（會看貼文內文、相關詞，例如 生魚片 → 刺身、漁港）
+    func search() async {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { searchHits = nil; return }
+        var components = URLComponents()
+        components.path = "api/places/search"
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        do {
+            let results: [SearchResult] = try await API.get(components.string!)
+            guard query == searchText.trimmingCharacters(in: .whitespaces) else { return }  // 使用者已經改字了
+            searchHits = Dictionary(uniqueKeysWithValues: results.enumerated().map {
+                ($1.id, (rank: $0, reason: $1.matchReason))
+            })
+        } catch {
+            searchHits = nil   // 後端連不到：退回只比對店名、地址、分類
+        }
+    }
+
+    /// 本機比對（後端連不到時用）：每個關鍵字都要出現在店名、地址或分類；不分大小寫，台／臺 視為一樣
     private func matchesSearch(_ place: Place) -> Bool {
         let keywords = Self.normalize(searchText).split(separator: " ").map(String.init)
         guard !keywords.isEmpty else { return true }
@@ -59,6 +90,7 @@ final class RoutePlannerViewModel: ObservableObject {
             // 重新整理後，已經被刪掉的店家不要留在「已選」裡
             let ids = Set(places.map(\.id))
             selectedPlaceIds.removeAll { !ids.contains($0) }
+            await search()   // 有新店家時，搜尋結果也更新
         } catch {
             alertMessage = "連不到後端：\(error.localizedDescription)"
         }

@@ -33,6 +33,7 @@ iPhone App（Swift / SwiftUI + MapKit）     ← RoutePlanning/
 | `app/models.py` | 資料表格式（Category、Place）與 API 的輸入輸出 |
 | `app/mock_data.py` | 假資料：13 個新竹地點（1 個故意沒座標），測試用 |
 | `app/repository.py` | 讀黃子瑄後端的 `/places`，把 `lat`/`lng`、分類文字轉成路線規劃的格式 |
+| `app/search.py` | 搜尋：正規化、相關詞擴展、多欄位加權排序、多店貼文切段 |
 | `app/service.py` | 主要流程：檢查請求 → 整理起終點 → 排序 → 整理成 App 要的格式 |
 | `app/main.py` | API 入口 |
 | `tests/` | 測試 |
@@ -89,6 +90,7 @@ python -m venv .venv
 | GET | `/api/config` | 設定值（地點上限） |
 | GET | `/api/categories` | 所有分類 |
 | GET | `/api/places` | 店家清單（含顏色、能不能選），可加 `?category_ids=1&category_ids=2` |
+| GET | `/api/places/search?q=生魚片` | 搜尋：店名、分類、地址、貼文內文，加上相關詞（`app/search.py` 的 `SYNONYM_GROUPS`），照相關程度排序 |
 | POST | `/api/routes/plan` | 規劃路線 |
 
 規劃路線的請求範例：

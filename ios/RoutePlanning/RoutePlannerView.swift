@@ -60,7 +60,7 @@ struct RoutePlannerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $vm.searchText,
                         placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "搜尋店名、地址、分類（例：咖啡 大安）")
+                        prompt: "搜尋店名、地址、貼文內容（例：生魚片、咖啡 大安）")
             .safeAreaInset(edge: .bottom) {
                 Button {
                     Task { showResult = await vm.plan(currentLocation: location.coordinate) }
@@ -81,6 +81,12 @@ struct RoutePlannerView: View {
                 Text(vm.alertMessage ?? "")
             }
             .task { await vm.load() }
+            // 打字停 0.3 秒才搜尋；再打字時，上一次的搜尋會自動取消
+            .task(id: vm.searchText) {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                await vm.search()
+            }
             .onAppear { location.requestLocation() }
             .onChange(of: mapSelection) { _, id in
                 guard let id, let place = vm.places.first(where: { $0.id == id }) else { return }
@@ -116,6 +122,9 @@ struct RoutePlannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(place.name)
                 if let address = place.address { Text(address).font(.caption).foregroundStyle(.secondary) }
+                if let reason = vm.matchReason(for: place) {
+                    Text(reason).font(.caption2).foregroundStyle(.blue).lineLimit(2)
+                }
                 if let note = place.note { Text(note).font(.caption).foregroundStyle(.orange) }
             }
             Spacer()

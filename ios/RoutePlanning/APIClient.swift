@@ -110,6 +110,13 @@ struct Place: Decodable, Identifiable, Hashable {
     }
 }
 
+/// GET /api/places/search 的結果（其他欄位跟 Place 一樣，這裡只拿需要的）
+struct SearchResult: Decodable {
+    let id: Int
+    let score: Double
+    let matchReason: String
+}
+
 struct PlannedRoute: Decodable {
     let points: [RoutePoint]
     let stopPlaceIds: [Int]

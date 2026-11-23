@@ -16,13 +16,24 @@ import urllib.request
 from typing import Callable, Optional, Protocol
 
 from . import config
-from .mock_data import MOCK_CATEGORIES, MOCK_PLACES
+from .mock_data import MOCK_CATEGORIES, MOCK_PLACES, MOCK_POSTS
 from .models import Category, Place
+from .search import SearchDoc, split_post_by_place
 
 
 class PlaceRepository(Protocol):
     def get_categories(self) -> list[Category]: ...
     def get_places(self) -> list[Place]: ...
+    def get_search_docs(self) -> list[SearchDoc]: ...
+
+
+def _category_names() -> dict[int, str]:
+    return {c["id"]: c["name"] for c in config.CATEGORIES}
+
+
+def _docs_without_posts(places: list[Place]) -> list[SearchDoc]:
+    names = _category_names()
+    return [SearchDoc(p.id, p.name, names.get(p.category_id, ""), p.address or "") for p in places]
 
 
 class PlacesUnavailableError(Exception):
@@ -35,6 +46,12 @@ class MockPlaceRepository:
 
     def get_places(self) -> list[Place]:
         return [Place(**row) for row in MOCK_PLACES]
+
+    def get_search_docs(self) -> list[SearchDoc]:
+        docs = _docs_without_posts(self.get_places())
+        for doc in docs:
+            doc.post = MOCK_POSTS.get(doc.place_id, "")
+        return docs
 
 
 def _http_get_json(url: str, timeout: float) -> object:
@@ -70,6 +87,10 @@ class BackendPlaceRepository:
             raise PlacesUnavailableError(
                 f"連不到店家資料（{url}），請確認黃子瑄的後端（finalproject1.py）有開") from exc
         return [self._to_place(row) for row in rows]
+
+    def get_search_docs(self) -> list[SearchDoc]:
+        # 她的 /places 沒有貼文內文，只能搜店名、分類、地址
+        return _docs_without_posts(self.get_places())
 
     def _to_place(self, row: dict) -> Place:
         return Place(
@@ -131,3 +152,37 @@ class SQLitePlaceRepository:
             )
             for r in rows
         ]
+
+    def get_search_docs(self) -> list[SearchDoc]:
+        """店名、分類、地址＋區域、來源貼文（標題＋簡介＋分享的文字）"""
+        if not self.db_path.exists():
+            return []
+        conn = self._sqlite3.connect(self.db_path)
+        conn.row_factory = self._sqlite3.Row
+        try:
+            rows = conn.execute(
+                "SELECT p.id, p.item_id, p.name, p.category, p.area, p.address, "
+                "s.page_title, s.page_description, s.text "
+                "FROM places p JOIN shared_items s ON s.id = p.item_id ORDER BY p.id"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        # 同一篇貼文的店放一起，多店貼文切段
+        by_item: dict[int, list] = {}
+        for r in rows:
+            by_item.setdefault(r["item_id"], []).append(r)
+        docs = []
+        for item_rows in by_item.values():
+            first = item_rows[0]
+            post = "\n".join(t for t in (first["page_title"], first["page_description"], first["text"]) if t)
+            segments = split_post_by_place(post, {r["id"]: r["name"] or "" for r in item_rows})
+            for r in item_rows:
+                docs.append(SearchDoc(
+                    place_id=r["id"],
+                    name=r["name"] or "",
+                    category=r["category"] or "",
+                    location=" ".join(t for t in (r["address"], r["area"]) if t),
+                    post=segments[r["id"]],
+                ))
+        return docs

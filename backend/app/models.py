@@ -140,3 +140,9 @@ class RouteOut(BaseModel):
 class AppConfig(BaseModel):
     max_places: int
     max_waypoints_per_link: int
+
+
+class PlaceSearchOut(PlaceOut):
+    """搜尋結果：多了分數和「為什麼找到這家」"""
+    score: float = Field(description="越高越相關，結果已經照這個排好")
+    match_reason: str = Field(description="例如「貼文提到「刺身」（和「生魚片」相關）」")
