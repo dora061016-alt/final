@@ -122,6 +122,10 @@ struct RoutePlannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(place.name)
                 if let address = place.address { Text(address).font(.caption).foregroundStyle(.secondary) }
+                if let hours = place.openingHours, !hours.isEmpty {
+                    Label("\(hours)（依貼文）", systemImage: "clock")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 if let reason = vm.matchReason(for: place) {
                     Text(reason).font(.caption2).foregroundStyle(.blue).lineLimit(2)
                 }

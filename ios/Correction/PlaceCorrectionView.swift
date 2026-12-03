@@ -45,6 +45,7 @@ struct SavedPlace: Decodable, Identifiable {
     let lat: Double?
     let lng: Double?
     let geoStatus: String?         // nil 查詢中 / ok / not_found / from_link / manual
+    let openingHours: String?      // 營業時間（AI 從貼文抓的），可能是 nil
 
     var coordinate: CLLocationCoordinate2D? {
         guard let lat, let lng else { return nil }
@@ -60,6 +61,7 @@ struct PlaceInput: Encodable {
     var category: String?
     var lat: Double?
     var lng: Double?
+    var openingHours: String?
 }
 
 private struct NewPlacesBody: Encodable {
@@ -153,6 +155,7 @@ struct PlaceCorrectionView: View {
     @State private var name: String
     @State private var area: String
     @State private var category: String
+    @State private var openingHours: String
     @State private var pin: CLLocationCoordinate2D?
     @State private var pickedAddress: String?          // 從 Apple 地圖候選選的地址
     @State private var candidates: [AppleMapCandidate] = []
@@ -170,6 +173,7 @@ struct PlaceCorrectionView: View {
         _name = State(initialValue: place?.name ?? "")
         _area = State(initialValue: place?.area ?? "")
         _category = State(initialValue: place?.category ?? "其他")
+        _openingHours = State(initialValue: place?.openingHours ?? "")
         _pin = State(initialValue: place?.coordinate)
         // 沒有座標時先顯示台北市中心，讓使用者自己找
         let center = place?.coordinate ?? CLLocationCoordinate2D(latitude: 25.0418, longitude: 121.5437)
@@ -204,6 +208,16 @@ struct PlaceCorrectionView: View {
                     Text("地區")
                 } footer: {
                     Text("同名的店很多，填地區才查得準")
+                }
+
+                Section {
+                    TextField("例如：11:30–21:00｜週一公休", text: $openingHours, axis: .vertical)
+                } header: {
+                    Text("營業時間（可以不填）")
+                } footer: {
+                    Text(place?.openingHours?.isEmpty == false
+                         ? "這是從貼文抓的，可能已經過期，有錯可以直接改"
+                         : "貼文沒寫營業時間，知道的話可以自己填")
                 }
 
                 Section("分類") {
@@ -343,6 +357,11 @@ struct PlaceCorrectionView: View {
         candidates = found
     }
 
+    private var hoursOrNil: String? {
+        let value = openingHours.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     private func save() {
         let areaValue = area.trimmingCharacters(in: .whitespaces)
         if let place {
@@ -351,6 +370,8 @@ struct PlaceCorrectionView: View {
             if trimmedName != place.name { body.name = trimmedName }
             if areaValue != (place.area ?? "") { body.area = areaValue }
             if category != place.category { body.category = category }
+            let hoursValue = openingHours.trimmingCharacters(in: .whitespacesAndNewlines)
+            if hoursValue != (place.openingHours ?? "") { body.openingHours = hoursValue }
             // 大概位置（approx）：使用者按儲存就代表確認位置，一定要送座標，後端才會改成 manual
             if let pin, place.geoStatus == "approx" || pin.latitude != place.lat || pin.longitude != place.lng {
                 body.lat = pin.latitude
@@ -361,7 +382,8 @@ struct PlaceCorrectionView: View {
         } else {
             let input = PlaceInput(name: trimmedName, area: areaValue.isEmpty ? nil : areaValue,
                                    address: pickedAddress,
-                                   category: category, lat: pin?.latitude, lng: pin?.longitude)
+                                   category: category, lat: pin?.latitude, lng: pin?.longitude,
+                                   openingHours: hoursOrNil)
             run {
                 let _: SharedPost = try await API.post("items/\(post.id)/places",
                                                        body: NewPlacesBody(aiStatus: "manual", places: [input]))

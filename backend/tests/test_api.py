@@ -84,3 +84,9 @@ def test_unknown_place_is_rejected():
 def test_empty_selection_is_rejected():
     res = plan(start=NTHU, place_ids=[])
     assert res.status_code == 400
+
+
+def test_places_include_opening_hours():
+    places = {p["id"]: p for p in client.get("/api/places").json()}
+    assert places[4]["opening_hours"] == "13:00–19:00｜週三公休"
+    assert places[1]["opening_hours"] is None      # 貼文沒寫

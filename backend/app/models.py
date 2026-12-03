@@ -35,6 +35,7 @@ class Place(BaseModel):
     longitude: Optional[float] = None
     address: Optional[str] = None
     source_url: Optional[str] = None
+    opening_hours: Optional[str] = Field(default=None, description="營業時間（AI 從貼文抓的），例如「11:30–21:00｜週一公休」")
 
     @property
     def has_coordinate(self) -> bool:

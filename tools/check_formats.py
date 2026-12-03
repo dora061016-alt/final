@@ -217,8 +217,9 @@ try:
     mism = [pid for pid in raw if pid not in api
             or raw[pid]["lat"] != api[pid]["latitude"] or raw[pid]["lng"] != api[pid]["longitude"]
             or cat_id.get(raw[pid]["category"], 6) != api[pid]["category_id"]
-            or raw[pid]["post_url"] != api[pid]["source_url"]]
-    (ok if not mism else bad)(f"/places 和 /api/places 的 {len(raw)} 家店資料完全對得上（lat→latitude、分類→編號、post_url→source_url）"
+            or raw[pid]["post_url"] != api[pid]["source_url"]
+            or raw[pid].get("opening_hours") != api[pid].get("opening_hours")]
+    (ok if not mism else bad)(f"/places 和 /api/places 的 {len(raw)} 家店資料完全對得上（lat→latitude、分類→編號、post_url→source_url、營業時間）"
                               if not mism else f"/places 和 /api/places 對不上的店家：{mism}")
 
     # 座標合理性（東門城那種跑到別的城市）

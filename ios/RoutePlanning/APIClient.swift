@@ -103,6 +103,7 @@ struct Place: Decodable, Identifiable, Hashable {
     let color: String
     let selectable: Bool
     let note: String?
+    let openingHours: String?     // 營業時間（從貼文抓的），例如「11:30–21:00｜週一公休」；沒寫是 nil
 
     var coordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude else { return nil }
