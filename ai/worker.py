@@ -94,6 +94,8 @@ def to_backend_place(p: cat.ExtractedPlace) -> dict:
         place["area"] = area
     if p.address_hint:
         place["address"] = p.address_hint
+    if p.opening_hours:
+        place["opening_hours"] = p.opening_hours
     return place
 
 

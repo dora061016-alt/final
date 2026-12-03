@@ -109,10 +109,16 @@ def init_db():
                 lng REAL,          -- 經度
                 place_types TEXT,  -- Google 回傳的地點類型（JSON 陣列）
                 geo_status TEXT,   -- 查座標結果：null 查詢中 / ok / approx 大概位置（只到巷弄或路段）/ not_found / from_link / manual
+                opening_hours TEXT,  -- 營業時間（AI 從貼文抓的，例如「11:30–21:00｜週一公休」；使用者可修改）
                 created_at TEXT
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_places_item ON places(item_id)")
+
+        # 舊的資料庫沒有 opening_hours 欄位 → 補上（原本的資料不會動）
+        place_cols = {r["name"] for r in conn.execute("PRAGMA table_info(places)")}
+        if "opening_hours" not in place_cols:
+            conn.execute("ALTER TABLE places ADD COLUMN opening_hours TEXT")
 
         # 舊的資料庫：把店家欄位搬到 places，再從 shared_items 移除
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(shared_items)")}
@@ -503,6 +509,7 @@ class PlaceIn(BaseModel):
     category: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    opening_hours: Optional[str] = None   # 營業時間，例如「11:30–21:00｜週一公休」
 
     _check_category = field_validator("category")(check_category)
 
@@ -524,6 +531,7 @@ class PlaceUpdate(BaseModel):
     category: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    opening_hours: Optional[str] = None   # 營業時間，例如「11:30–21:00｜週一公休」
 
     _check_category = field_validator("category")(check_category)
 

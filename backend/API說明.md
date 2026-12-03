@@ -63,6 +63,7 @@
 | `address` | AI 或後端 | 內文有寫就由 AI 傳；沒傳的話後端會自動查 |
 | `lat` `lng` | 後端自動 | 店家一寫入就自動查，不用自己查 |
 | `geo_status` | 後端自動 | `null` 查詢中／`ok` 查到了／`approx` 只找到大概位置（巷弄或路段，要讓使用者確認）／`not_found` 查不到／`from_link` 從 Google Maps 連結取得／`manual` 手動給的 |
+| `opening_hours` | AI 或使用者 | 營業時間，AI 從貼文抓（例如 `11:30–21:00｜週一公休`）；貼文沒寫就是 `null`，不會猜。只代表貼文寫的時間，可能過期 |
 
 ---
 
@@ -173,7 +174,7 @@ POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連�
 | DELETE | `/items/{id}` | 刪除貼文，底下的店家也會一起刪除 |
 | GET | `/places` | 列出店家；`?has_coords=true`、`?category=...` |
 | GET | `/places/{id}` | 單一店家 |
-| PATCH | `/places/{id}` | 更新 `name` `area` `address` `category` `lat` `lng` |
+| PATCH | `/places/{id}` | 更新 `name` `area` `address` `category` `lat` `lng` `opening_hours` |
 | POST | `/places/{id}/geocode` | 要求重查座標 |
 | DELETE | `/places/{id}` | 刪除店家 |
 | GET | `/preview?url=...` | 測試：看連結能抓到什麼網頁資訊 |

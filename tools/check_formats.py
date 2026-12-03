@@ -142,7 +142,7 @@ try:
 
     # ------------------------------------------------------------ 2. 匯入 + AI
     posts = [
-        "🎉 #期間限定特典\n@wagyuclub_bydanny\nWAGYU CLUB 和牛俱樂部 忠孝店\n鍋物升級強勢回歸！\n📍 台北市大安區忠孝東路四段170巷6弄20號",
+        "🎉 #期間限定特典\n@wagyuclub_bydanny\nWAGYU CLUB 和牛俱樂部 忠孝店\n鍋物升級強勢回歸！\n📍 台北市大安區忠孝東路四段170巷6弄20號\n⏰ 11:30-14:30、17:30-22:00",
         "新竹散步🚶\n🔎新竹城隍廟\n📍新竹市北區中山路75號\n🔎東門城\n📍新竹市東區東門街\n🔎超級神秘不存在小店\n📍新竹市東區",
         "今天心情好好～ #日常",
     ]
@@ -161,7 +161,10 @@ try:
         time.sleep(1)
 
     # AI 送出的欄位，後端 PlaceIn 都認得
-    worker_keys = {"name", "category", "area", "address"}
+    worker_keys = {"name", "category", "area", "address", "opening_hours"}
+    wagyu = next((p for p in requests.get(f"{B}/places").json() if p["name"].startswith("WAGYU")), {})
+    (ok if wagyu.get("opening_hours") == "11:30–14:30、17:30–22:00" else bad)(
+        f"營業時間從貼文抓到並存進後端：{wagyu.get('opening_hours')}")
     place_in = set(openapi["components"]["schemas"]["PlaceIn"]["properties"])
     (ok if worker_keys <= place_in else bad)(f"AI 送出的欄位 {sorted(worker_keys)} 都在後端 PlaceIn 裡" if worker_keys <= place_in
                                             else f"AI 送出 {sorted(worker_keys - place_in)}，後端 PlaceIn 沒有")

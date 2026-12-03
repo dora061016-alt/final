@@ -42,6 +42,7 @@ import argparse
 import json
 import os
 import re
+import unicodedata
 import sys
 import time
 from datetime import datetime, timezone
@@ -106,6 +107,7 @@ SYSTEM_PROMPT = f"""你是一個「社群貼文地點擷取器」,服務對象�
 9. evidence:從貼文中原文引用一小段支持這個店名的文字(給使用者確認時參考)。
 10. 如果貼文完全沒有可擷取的地點(純心情文、廣告),回傳空的 places 陣列。
 11. 美食帳號常用「🔎店名」「📌店名」「📍地址」標示,一篇介紹多家店時每家都要列出來。
+12. opening_hours:貼文有寫營業時間或公休日就原文整理成一行(例如「11:30–21:00｜週一公休」),沒寫就填空字串。不要猜。
 """
 
 EXTRACTION_SCHEMA = {
@@ -125,10 +127,11 @@ EXTRACTION_SCHEMA = {
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "confidence": {"type": "number"},
                     "evidence": {"type": "string"},
+                    "opening_hours": {"type": "string"},
                 },
                 "required": [
                     "name", "branch", "city", "district", "address_hint",
-                    "category", "tags", "confidence", "evidence",
+                    "category", "tags", "confidence", "evidence", "opening_hours",
                 ],
                 "additionalProperties": False,
             },
@@ -149,6 +152,7 @@ class ExtractedPlace(BaseModel):
     tags: list[str]
     confidence: float
     evidence: str
+    opening_hours: str = ""     # 從貼文抓的營業時間,例如「11:30–21:00｜週一公休」;沒寫就空字串
 
 
 class Extraction(BaseModel):
@@ -330,6 +334,66 @@ def _category_of(text: str, name: str = "") -> str:
     return best if scores[best] > 0 else ""
 
 
+# ---------------------------------------------------------------------------
+# 營業時間:從貼文抓「⏰ 11:30-21:00」「營業時間:…」「週一公休」這類的行
+# ---------------------------------------------------------------------------
+
+_DASH = r"\s*(?:-|–|—|~|～|〜|至|到)\s*"
+_CLOCK = r"\d{1,2}[:：]\d{2}"
+TIME_RANGE_RE = re.compile(_CLOCK + _DASH + r"(?:" + _CLOCK + r"|翌日\s*" + _CLOCK + r")")
+HOURS_LABEL_RE = re.compile(
+    r"^\s*(?:" + _EMOJI + r"\s*)*(?:營業時間|營業|時間|開放時間|open(?:ing)?\s*hours?|hours?)\s*[:：|｜]?\s*",
+    re.I)
+HOURS_EMOJI_RE = re.compile(r"^\s*(?:⏰|🕐|🕑|🕒|🕓|🕔|🕕|🕖|🕗|🕘|🕙|🕚|🕛|⌚|⏱)️?\s*")
+_WEEKDAY = r"(?:週|周|星期|禮拜)[一二三四五六日天](?:\s*(?:、|,|，|/|及|和|-|~|～|至|到)\s*(?:週|周|星期|禮拜)?[一二三四五六日天])*"
+CLOSED_RE = re.compile(
+    r"(?:每?" + _WEEKDAY + r"\s*(?:公休|店休|休息|定休|休)|(?:公休|店休|休息日|定休日?)\s*[:：|｜]?\s*(?:每?" + _WEEKDAY + r"|不定休?)|不定休|全年無休|無公休|24\s*小時營業?)")
+ALL_DAY_RE = re.compile(r"24\s*(?:小時|hr|h)", re.I)
+
+
+def _clean_hours(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    text = HOURS_EMOJI_RE.sub("", text)
+    text = HOURS_LABEL_RE.sub("", text)
+    text = re.sub(_EMOJI, "", text)
+    text = re.sub(r"\s*(?:-|–|—|~|～|〜)\s*", "–", text)       # 各種破折號、波浪號統一成 –
+    text = re.sub(r"\s+", " ", text).strip(" ,，、|｜:：")
+    return text
+
+
+def extract_opening_hours(text: str) -> str:
+    """從一段貼文(或一家店的段落)抓營業時間,整理成一行;沒寫就回傳空字串。
+
+    1. 有「營業時間 / ⏰ / 🕒」標記的行
+    2. 沒有標記、但有「11:30-21:00」這種時間範圍的行
+    3. 公休:「週一公休」「公休:週二、三」「不定休」「全年無休」
+    """
+    hours: list[str] = []
+    closed: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        nf = unicodedata.normalize("NFKC", line)
+        labelled = bool(HOURS_EMOJI_RE.match(nf) or HOURS_LABEL_RE.match(nf))
+        has_range = bool(TIME_RANGE_RE.search(nf))
+        closed_match = CLOSED_RE.search(nf)
+
+        if (labelled and (has_range or ALL_DAY_RE.search(nf))) or has_range:
+            cleaned = _clean_hours(line)
+            # 公休寫在同一行(「11:00–20:00 週一公休」)也一起保留,不另外重複
+            if cleaned and cleaned not in hours:
+                hours.append(cleaned)
+            continue
+        if closed_match:
+            value = _clean_hours(closed_match.group(0))
+            if value and value not in closed and not any(value in h for h in hours):
+                closed.append(value)
+
+    result = "｜".join(hours + closed)
+    return result[:100]
+
+
 def _extract_marked_places(caption: str) -> list[dict]:
     """依 🔎📌📍 / 店名: / 地址: 標示,把一篇貼文切成好幾家店。"""
     places: list[dict] = []
@@ -403,6 +467,8 @@ def extract_places_rules(post: dict) -> Extraction:
                 tags=[t for t in TAG_KEYWORDS if t in block][:5],
                 confidence=0.85 if p["address"] else 0.7,
                 evidence=p["lines"][0].strip()[:80],
+                opening_hours=extract_opening_hours(block)
+                    or (extract_opening_hours(caption) if len(marked) == 1 else ""),
             ))
         return Extraction(places=results)
 
@@ -498,6 +564,7 @@ def _extract_single_place(post: dict, text: str, caption: str) -> Extraction:
         tags=tags,
         confidence=confidence,
         evidence=evidence,
+        opening_hours=extract_opening_hours(caption),
     )])
 
 
@@ -653,6 +720,7 @@ def verify_place(place: ExtractedPlace, geo: dict | None) -> dict:
         "region": {"city": place.city or None, "district": place.district or None},
         "address_hint": place.address_hint or None,
         "evidence": place.evidence,
+        "opening_hours": place.opening_hours or None,
         "location": None if geo is None else {
             "lat": geo["lat"],
             "lng": geo["lng"],
