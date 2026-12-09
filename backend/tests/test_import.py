@@ -228,3 +228,30 @@ def test_replace_saved_route_with_edited_version(routes):
     assert replaced["route"]["stop_place_ids"] == [2, 1]
     assert (replaced["folder"], replaced["name"]) == ("宜蘭遊", "Day1")
     assert len(routes.get("/routes").json()) == 1      # 是取代，不是多存一份
+
+
+# ---------- 從地圖直接收藏（連鎖店的其他分店） ----------
+
+def test_save_branch_directly_from_map(client):
+    body = {"name": "小小麥 竹北店", "address": "新竹縣竹北市光明六路東一段200號",
+            "category": "餐廳", "lat": 24.8237, "lng": 121.0234}
+    first = client.post("/places", json=body).json()
+    assert first["status"] == "saved"
+    place = first["place"]
+    assert (place["name"], place["category"], place["geo_status"]) == ("小小麥 竹北店", "餐廳", "manual")
+    assert (place["lat"], place["lng"]) == (24.8237, 121.0234)          # 座標直接用地圖的，不用再查
+    # 不會被當成「AI 還沒判斷」或「待確認」
+    assert client.get("/items", params={"pending": True}).json() == []
+    assert client.get("/items", params={"needs_input": True}).json() == []
+
+    # 同一家（同名、很近）再收藏一次 → 不重複
+    again = client.post("/places", json=dict(body, lat=24.8238)).json()
+    assert again["status"] == "already_saved" and again["place"]["id"] == place["id"]
+    # 同名但在別的地方（另一間分店）→ 可以收藏
+    other = client.post("/places", json=dict(body, lat=24.80, lng=120.97)).json()
+    assert other["status"] == "saved"
+
+
+def test_save_from_map_rejects_unknown_category(client):
+    bad = client.post("/places", json={"name": "某店", "category": "亂寫", "lat": 24.8, "lng": 120.9})
+    assert bad.status_code == 422

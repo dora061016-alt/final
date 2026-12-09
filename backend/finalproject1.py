@@ -33,6 +33,7 @@ Share Extension（iPhone 端）的 Xcode 專案之後會放在 ../ios/
 """
 import html
 import json
+import math
 import os
 import re
 import sqlite3
@@ -743,6 +744,47 @@ def add_places(item_id: int, body: PlacesCreate, background: BackgroundTasks):
     for place_id in to_geocode:
         background.add_task(geocode_place, place_id)
     return get_row(item_id)
+
+
+class MapPlaceIn(BaseModel):
+    """從地圖直接收藏的一家店（例如連鎖店的其他分店）：名稱、地址、座標都來自 Apple 地圖"""
+    name: NonEmpty
+    address: Optional[str] = None
+    area: Optional[str] = None
+    category: Optional[str] = None
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+    _check_category = field_validator("category")(check_category)
+
+
+def _meters_between(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """兩點的大約距離（公尺），判斷是不是同一家店用"""
+    dy = (lat1 - lat2) * 110_540
+    dx = (lng1 - lng2) * 111_320 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+@app.post("/places")
+def save_place_from_map(body: MapPlaceIn):
+    """
+    不用經過 IG 貼文，直接收藏一家店（App 的「找其他分店」用）。
+    會建一筆「從地圖收藏」的資料（不用 AI 判斷），座標直接用地圖給的。
+    同名、而且距離 150 公尺內的店已經收藏過，就不重複新增。
+    """
+    key = _normalize(body.name)
+    with get_conn() as conn:
+        for row in conn.execute("SELECT * FROM places WHERE lat IS NOT NULL"):
+            if _normalize(row["name"]) == key and \
+                    _meters_between(row["lat"], row["lng"], body.lat, body.lng) < 150:
+                return {"status": "already_saved", "place": dict(row)}
+        cur = conn.execute(
+            "INSERT INTO shared_items (text, source_app, ai_status, created_at) VALUES (?, ?, ?, ?)",
+            (f"從地圖收藏：{body.name}", "apple_maps", "manual", datetime.now().isoformat(timespec="seconds")),
+        )
+        fields = body.model_dump(exclude_none=True)
+        place_id = insert_place(conn, cur.lastrowid, geo_status="manual", **fields)
+    return {"status": "saved", "place": get_place(place_id)}
 
 
 @app.delete("/items/{item_id}")
