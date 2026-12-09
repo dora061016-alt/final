@@ -255,3 +255,24 @@ def test_save_branch_directly_from_map(client):
 def test_save_from_map_rejects_unknown_category(client):
     bad = client.post("/places", json={"name": "某店", "category": "亂寫", "lat": 24.8, "lng": 120.9})
     assert bad.status_code == 422
+
+
+@pytest.mark.parametrize("name,core", [
+    ("飴棠 黑糖·豆花·仙草·鮮奶凍-光復店", "飴棠"),
+    ("飴棠", "飴棠"),
+    ("小小麥巨城店", "小小麥"),
+    ("小小麥 竹北店", "小小麥"),
+    ("Harbor Coffee", "harbor"),
+    ("新竹 鄭記肉圓", "鄭記肉圓"),
+])
+def test_brand_core(name, core):
+    assert backend._brand_core(name) == core
+
+
+def test_same_branch_with_different_name_is_not_saved_twice(client):
+    """IG 存的是「飴棠 黑糖…-光復店」，地圖上叫「飴棠」：同一個位置就是同一間，不重複"""
+    first = share(client, "https://www.instagram.com/reel/YT1/")
+    client.post(f"/items/{first['id']}/places", json={"ai_status": "ok", "places": [
+        {"name": "飴棠 黑糖·豆花·仙草·鮮奶凍-光復店", "category": "其他", "lat": 24.7838, "lng": 120.9927}]})
+    again = client.post("/places", json={"name": "飴棠", "category": "其他", "lat": 24.78381, "lng": 120.99271}).json()
+    assert again["status"] == "already_saved"

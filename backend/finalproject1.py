@@ -758,6 +758,29 @@ class MapPlaceIn(BaseModel):
     _check_category = field_validator("category")(check_category)
 
 
+# 名字開頭常見的地名（跟 App 的 Branches.placeWords 一樣）
+_PLACE_WORDS = {"台北", "臺北", "新北", "桃園", "新竹", "竹北", "苗栗", "台中", "臺中",
+                "彰化", "台南", "臺南", "高雄", "基隆", "宜蘭", "花蓮", "台東", "臺東"}
+
+
+def _brand_core(name: str) -> str:
+    """
+    品牌名的第一個詞，用來判斷是不是同一個品牌：
+    「飴棠 黑糖·豆花·仙草·鮮奶凍-光復店」→「飴棠」、「小小麥巨城店」→「小小麥」
+    """
+    words = [w for w in re.split(r"[\s·・\-–—|｜/（）()]+", (name or "").strip()) if w]
+    if len(words) > 1 and words[0] in _PLACE_WORDS:   # 「新竹 鄭記肉圓」的品牌是「鄭記肉圓」
+        words = words[1:]
+    first = words[0] if words else ""
+    # 去掉最後的「XX店」：分店名通常 2～4 個字，從短的開始試，品牌至少留 2 個字
+    for n in (2, 3, 4):
+        if first.endswith("店") and len(first) - n - 1 >= 2 and \
+                re.fullmatch(r"[\u4e00-\u9fff]+", first[-(n + 1):-1]):
+            first = first[:-(n + 1)]
+            break
+    return _normalize(first)
+
+
 def _meters_between(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """兩點的大約距離（公尺），判斷是不是同一家店用"""
     dy = (lat1 - lat2) * 110_540
@@ -770,12 +793,13 @@ def save_place_from_map(body: MapPlaceIn):
     """
     不用經過 IG 貼文，直接收藏一家店（App 的「找其他分店」用）。
     會建一筆「從地圖收藏」的資料（不用 AI 判斷），座標直接用地圖給的。
-    同名、而且距離 150 公尺內的店已經收藏過，就不重複新增。
+    同一個品牌（名字寫法不同也算，例如「飴棠」和「飴棠 黑糖…-光復店」）、
+    而且距離 150 公尺內的店已經收藏過，就不重複新增。
     """
-    key = _normalize(body.name)
+    key = _brand_core(body.name)
     with get_conn() as conn:
         for row in conn.execute("SELECT * FROM places WHERE lat IS NOT NULL"):
-            if _normalize(row["name"]) == key and \
+            if _brand_core(row["name"]) == key and \
                     _meters_between(row["lat"], row["lng"], body.lat, body.lng) < 150:
                 return {"status": "already_saved", "place": dict(row)}
         cur = conn.execute(
