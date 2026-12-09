@@ -55,8 +55,8 @@ from app.repository import SQLitePlaceRepository
 
 app = FastAPI(title="Group 15 API（匯入 + 路線規劃）")
 
-# 資料庫檔案放在這支程式旁邊
-DB = Path(__file__).with_name("places.db")
+# 資料庫檔案放在這支程式旁邊（測試時用環境變數 PLACES_DB 換成暫時的檔案，不會動到真的資料）
+DB = Path(os.environ.get("PLACES_DB") or Path(__file__).with_name("places.db"))
 
 # 路線規劃（/api/...）直接讀同一個資料庫，只要開這一個伺服器
 CATEGORY_NAMES = [c["name"] for c in _CATEGORIES]
@@ -65,6 +65,10 @@ install_routing(app)
 
 USER_AGENT = "Group15-PlaceSaver/0.1 (NTHU student project)"  # 誠實表明是程式
 GOOGLE_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY")
+# 沒有 Google 金鑰時，預設不用免費的 OpenStreetMap（台灣小店幾乎查不到、又要排隊）：
+# 直接標成 not_found，交給 iPhone App 用 Apple 地圖找（AutoLocate.swift），找到再存回來。
+# 想用 OpenStreetMap（例如沒有 Mac 的組員測試）：啟動前設定環境變數 USE_OSM=1
+USE_OSM = os.environ.get("USE_OSM") == "1"
 
 
 # ======================= 資料庫 =======================
@@ -193,10 +197,14 @@ def clean_url(url: Optional[str]) -> Optional[str]:
     if not url:
         return None
     parts = urllib.parse.urlsplit(url.strip())
-    query = [
-        (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
-        if k not in TRACKING_PARAMS and not k.startswith("utm_")
-    ]
+    if parts.netloc.lower().endswith("instagram.com"):
+        # IG 貼文網址只靠路徑就能開；? 後面全是追蹤碼（igsh、evlk…，IG 常換名字），全部去掉
+        query = []
+    else:
+        query = [
+            (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+            if k not in TRACKING_PARAMS and not k.startswith("utm_")
+        ]
     return urllib.parse.urlunsplit(
         (parts.scheme, parts.netloc, parts.path.rstrip("/"), urllib.parse.urlencode(query), "")
     )
@@ -423,6 +431,9 @@ def geocode_place(place_id: int):
     row = get_place(place_id)
     if not row or not (row["name"] or row["address"]):
         return
+    if not GOOGLE_API_KEY and not USE_OSM:
+        update_place(place_id, geo_status="not_found")  # 交給 App 用 Apple 地圖找
+        return
     city = expected_city(row)
 
     # 查詢順序：地址 → 店名＋區域 → 只用店名
@@ -544,15 +555,28 @@ def import_item(item: SharedItem, background: BackgroundTasks):
 
     url = clean_url(item.url)
     with get_conn() as conn:
+        old = None
         if url:
             old = conn.execute("SELECT id FROM shared_items WHERE url = ?", (url,)).fetchone()
-            if old:
-                return {"id": old["id"], "status": "already_saved"}
-        cur = conn.execute(
-            "INSERT INTO shared_items (url, text, source_app, created_at) VALUES (?, ?, ?, ?)",
-            (url, item.text, item.source_app, datetime.now().isoformat(timespec="seconds")),
-        )
-    item_id = cur.lastrowid
+        if old:
+            item_id = old["id"]
+            has_places = conn.execute(
+                "SELECT 1 FROM places WHERE item_id = ? LIMIT 1", (item_id,)
+            ).fetchone()
+            if has_places:
+                return {"id": item_id, "status": "already_saved"}
+            # 之前存過，但底下的店家都被刪光了 → 當成重新分享：清掉 AI 結果，整篇重跑
+            conn.execute(
+                "UPDATE shared_items SET ai_status = NULL, text = COALESCE(?, text), "
+                "source_app = COALESCE(?, source_app) WHERE id = ?",
+                (item.text, item.source_app, item_id),
+            )
+        else:
+            cur = conn.execute(
+                "INSERT INTO shared_items (url, text, source_app, created_at) VALUES (?, ?, ?, ?)",
+                (url, item.text, item.source_app, datetime.now().isoformat(timespec="seconds")),
+            )
+            item_id = cur.lastrowid
 
     if is_google_maps(url):
         background.add_task(handle_google_maps, item_id, url, item.text)
