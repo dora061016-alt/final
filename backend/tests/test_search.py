@@ -72,3 +72,11 @@ def test_multi_shop_post_is_split_per_shop():
     assert "生魚片" in parts[2]
     docs = [SearchDoc(i, n, post=parts[i]) for i, n in {1: "A 拉麵", 2: "B 海鮮丼"}.items()]
     assert [h.place_id for h in search(docs, "生魚片")] == [2]
+
+
+def test_pasta_does_not_match_gelato_or_espresso():
+    """「義大利麵」不能因為「義式冰淇淋」「義式咖啡」就找到"""
+    from app.search import expand as expand_terms
+    terms = {term for term, _ in expand_terms("義大利麵")}
+    assert "義式" not in terms
+    assert {"白醬", "燉飯", "披薩"} <= terms
