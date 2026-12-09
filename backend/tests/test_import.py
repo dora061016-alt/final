@@ -162,3 +162,14 @@ def test_route_can_start_from_a_named_custom_point(client):
     # 沒給名字還是「目前位置」
     del body["start"]["name"]
     assert client.post("/api/routes/plan", json=body).json()["points"][0]["name"] == "目前位置"
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://www.instagram.com/reel/DY4C8XryyHI", "https://www.instagram.com/p/DY4C8XryyHI/media/?size=l"),
+    ("https://www.instagram.com/p/ABC_12-x", "https://www.instagram.com/p/ABC_12-x/media/?size=l"),
+    ("https://www.threads.com/@a/post/XYZ", None),
+    ("https://www.instagram.com/someone", None),
+])
+def test_instagram_media_url_has_no_play_button_version(url, expected):
+    """reels 的預覽圖中間有播放鍵，改抓 /p/代碼/media/?size=l 的原圖"""
+    assert backend.instagram_media_url(url) == expected

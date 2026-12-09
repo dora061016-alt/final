@@ -256,7 +256,8 @@ def save_preview(item_id: int, url: str):
     if any(info.values()):
         update_row(item_id, **info)
     if is_instagram(url):
-        save_photo(item_id, info.get("image_url"))
+        # 先用沒有播放鍵的大圖，抓不到才用預覽圖（reels 的預覽圖中間有播放鍵）
+        save_photo(item_id, instagram_media_url(url)) or save_photo(item_id, info.get("image_url"))
 
 
 # ======================= 貼文封面圖 =======================
@@ -267,6 +268,18 @@ _photo_failed: set = set()   # 這次啟動已經下載失敗過的貼文，不�
 
 def is_instagram(url: Optional[str]) -> bool:
     return bool(url) and urllib.parse.urlsplit(url).netloc.lower().endswith("instagram.com")
+
+
+def instagram_media_url(url: Optional[str]) -> Optional[str]:
+    """
+    IG 貼文的原始封面圖網址（沒有 reels 預覽圖上的播放鍵，也比較大張）：
+    https://www.instagram.com/reel/ABC/ → https://www.instagram.com/p/ABC/media/?size=l
+    這不是 IG 公開文件寫的用法，哪天失效就會改用預覽圖（og:image）。
+    """
+    if not is_instagram(url):
+        return None
+    m = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", urllib.parse.urlsplit(url).path)
+    return f"https://www.instagram.com/p/{m.group(1)}/media/?size=l" if m else None
 
 
 def photo_path(item_id: int) -> Path:
@@ -303,7 +316,7 @@ def ensure_photo(item_id: int) -> bool:
     item = get_row(item_id)
     ok = False
     if item and is_instagram(item["url"]):
-        ok = save_photo(item_id, item["image_url"])
+        ok = save_photo(item_id, instagram_media_url(item["url"])) or save_photo(item_id, item["image_url"])
         if not ok:
             fresh = fetch_preview(item["url"]).get("image_url")
             if fresh:
