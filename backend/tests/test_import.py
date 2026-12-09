@@ -217,3 +217,14 @@ def test_rename_move_and_delete_route(routes):
 def test_route_name_and_folder_are_required(routes):
     bad = routes.post("/routes", json={"folder": "  ", "name": "Day1", "request": REQUEST, "route": ROUTE})
     assert bad.status_code == 422
+
+
+def test_replace_saved_route_with_edited_version(routes):
+    """從收藏的路線改過之後按「取代」：同一筆收藏換成新的路線，名稱和類別不變"""
+    saved = routes.post("/routes", json={"folder": "宜蘭遊", "name": "Day1",
+                                         "request": REQUEST, "route": ROUTE}).json()
+    edited = dict(ROUTE, stop_place_ids=[2, 1], total_distance_text="1.5 公里")
+    replaced = routes.patch(f"/routes/{saved['id']}", json={"request": REQUEST, "route": edited}).json()
+    assert replaced["route"]["stop_place_ids"] == [2, 1]
+    assert (replaced["folder"], replaced["name"]) == ("宜蘭遊", "Day1")
+    assert len(routes.get("/routes").json()) == 1      # 是取代，不是多存一份

@@ -859,6 +859,8 @@ class SavedRouteIn(BaseModel):
 class SavedRouteUpdate(BaseModel):
     folder: Optional[ShortName] = None
     name: Optional[ShortName] = None
+    request: Optional[dict] = None   # 「取代」收藏：換成改過的路線
+    route: Optional[dict] = None
 
 
 def saved_route_row(row) -> dict:
@@ -905,10 +907,13 @@ def save_route(body: SavedRouteIn):
 
 @app.patch("/routes/{route_id}")
 def update_route(route_id: int, update: SavedRouteUpdate):
-    """改路線名稱，或移到別的類別"""
+    """改路線名稱、移到別的類別，或用改過的路線取代（request + route）"""
     fields = update.model_dump(exclude_none=True)
     if not fields:
         raise HTTPException(400, "沒有要更新的欄位")
+    for key in ("request", "route"):
+        if key in fields:
+            fields[key] = json.dumps(fields[key], ensure_ascii=False)
     sets = ", ".join(f"{k} = ?" for k in fields)
     with get_conn() as conn:
         cur = conn.execute(f"UPDATE saved_routes SET {sets} WHERE id = ?", (*fields.values(), route_id))
