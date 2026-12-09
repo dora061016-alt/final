@@ -12,7 +12,7 @@
   3. 呼叫每個 API，拿真實回傳資料
   4. 讀 Swift 的 Decodable / Encodable 結構，逐欄位比對
 """
-import json, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 import requests
@@ -115,8 +115,10 @@ def encodable_keys_accepted(struct_name, structs, schema_name, openapi):
 tmp = Path(tempfile.mkdtemp())
 shutil.copy(ROOT / "backend" / "finalproject1.py", tmp)
 shutil.copytree(ROOT / "backend" / "app", tmp / "app", ignore=shutil.ignore_patterns("__pycache__"))
+# USE_OSM=1：後端預設把找座標交給 App（Apple 地圖），這裡沒有 App，改用 OpenStreetMap 才測得到路線規劃
 server = subprocess.Popen([sys.executable, "-m", "uvicorn", "finalproject1:app", "--port", str(PORT)],
-                          cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                          cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          env={**os.environ, "USE_OSM": "1", "PLACES_DB": str(tmp / "places.db")})
 try:
     for _ in range(30):
         try:
