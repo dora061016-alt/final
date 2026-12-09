@@ -27,3 +27,6 @@ ai/data/failed/
 .DS_Store
 xcuserdata/
 DerivedData/
+
+# 貼文封面圖（每個人電腦上不同）
+backend/photos/

@@ -101,3 +101,64 @@ def test_coordinates_from_the_app_are_saved_as_manual(client):
     place_id = item["places"][0]["id"]
     patched = client.patch(f"/places/{place_id}", json={"lat": 24.7964, "lng": 120.9643}).json()
     assert (patched["lat"], patched["lng"], patched["geo_status"]) == (24.7964, 120.9643, "manual")
+
+
+# ---------- 筆記 ----------
+
+def test_notes_can_be_saved_and_cleared(client):
+    first = share(client, "https://www.instagram.com/reel/ABC123/")
+    item = client.post(f"/items/{first['id']}/places",
+                       json={"ai_status": "ok", "places": [{"name": "屋外關東煮"}]}).json()
+    place_id = item["places"][0]["id"]
+    saved = client.patch(f"/places/{place_id}", json={"notes": "這家很好吃，下次點蘿蔔"}).json()
+    assert saved["notes"] == "這家很好吃，下次點蘿蔔"
+    assert saved["geo_status"] == "not_found"      # 只改筆記不會動到座標狀態
+    cleared = client.patch(f"/places/{place_id}", json={"notes": ""}).json()
+    assert cleared["notes"] == ""
+
+
+# ---------- 貼文封面圖 ----------
+
+def add_place(client, url):
+    first = share(client, url)
+    item = client.post(f"/items/{first['id']}/places",
+                       json={"ai_status": "ok", "places": [{"name": "測試店"}]}).json()
+    return first["id"], item["places"][0]["id"]
+
+
+def test_instagram_photo_is_downloaded_and_served(client, monkeypatch):
+    item_id, place_id = add_place(client, "https://www.instagram.com/reel/PHOTO1/")
+    # 假裝下載成功：寫一個小檔案當作照片
+    def fake_save(iid, url):
+        backend.PHOTO_DIR.mkdir(exist_ok=True)
+        backend.photo_path(iid).write_bytes(b"\xff\xd8fake-jpeg")
+        return True
+    monkeypatch.setattr(backend, "save_photo", fake_save)
+    backend.update_row(item_id, image_url="https://cdn.example/photo.jpg")
+    response = client.get(f"/places/{place_id}/photo")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    # 刪掉貼文，照片也一起刪
+    client.delete(f"/items/{item_id}")
+    assert not backend.photo_path(item_id).exists()
+
+
+def test_threads_posts_have_no_photo(client, monkeypatch):
+    monkeypatch.setattr(backend, "save_photo", lambda *a: pytest.fail("Threads 不應該下載照片"))
+    _, place_id = add_place(client, "https://www.threads.com/@someone/post/XYZ")
+    assert client.get(f"/places/{place_id}/photo").status_code == 404
+
+
+# ---------- 自訂起點 ----------
+
+def test_route_can_start_from_a_named_custom_point(client):
+    places = client.get("/api/places").json()
+    ids = [p["id"] for p in places if p["selectable"]][:2]
+    body = {"start": {"type": "current_location", "latitude": 24.8016, "longitude": 120.9716,
+                      "name": "新竹火車站"},
+            "end": {"type": "auto"}, "place_ids": ids, "optimize": True}
+    route = client.post("/api/routes/plan", json=body).json()
+    assert route["points"][0]["name"] == "新竹火車站"
+    # 沒給名字還是「目前位置」
+    del body["start"]["name"]
+    assert client.post("/api/routes/plan", json=body).json()["points"][0]["name"] == "目前位置"

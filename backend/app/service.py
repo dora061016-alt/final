@@ -72,7 +72,8 @@ class RouteService:
         # 1. 起點
         excluded: set[int] = set()  # 起點、指定終點不需要再當停留點
         if isinstance(request.start, CurrentLocationStart):
-            start = Point.current_location(request.start.latitude, request.start.longitude)
+            start = Point.current_location(request.start.latitude, request.start.longitude,
+                                           request.start.name)
         else:
             start_place = self._find_routable(places, request.start.place_id, "起點")
             start = start_place.to_point()

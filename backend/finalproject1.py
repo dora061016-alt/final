@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.config import CATEGORIES as _CATEGORIES   # 全組共用的 6 個固定分類
@@ -57,6 +58,8 @@ app = FastAPI(title="Group 15 API（匯入 + 路線規劃）")
 
 # 資料庫檔案放在這支程式旁邊（測試時用環境變數 PLACES_DB 換成暫時的檔案，不會動到真的資料）
 DB = Path(os.environ.get("PLACES_DB") or Path(__file__).with_name("places.db"))
+# 貼文封面圖存在資料庫旁邊的 photos/ 資料夾（不會上傳到 GitHub）
+PHOTO_DIR = DB.with_name("photos")
 
 # 路線規劃（/api/...）直接讀同一個資料庫，只要開這一個伺服器
 CATEGORY_NAMES = [c["name"] for c in _CATEGORIES]
@@ -114,6 +117,7 @@ def init_db():
                 place_types TEXT,  -- Google 回傳的地點類型（JSON 陣列）
                 geo_status TEXT,   -- 查座標結果：null 查詢中 / ok / approx 大概位置（只到巷弄或路段）/ not_found / from_link / manual
                 opening_hours TEXT,  -- 營業時間（AI 從貼文抓的，例如「11:30–21:00｜週一公休」；使用者可修改）
+                notes TEXT,          -- 使用者自己的筆記，例如「這家很好吃」
                 created_at TEXT
             )
         """)
@@ -123,6 +127,8 @@ def init_db():
         place_cols = {r["name"] for r in conn.execute("PRAGMA table_info(places)")}
         if "opening_hours" not in place_cols:
             conn.execute("ALTER TABLE places ADD COLUMN opening_hours TEXT")
+        if "notes" not in place_cols:
+            conn.execute("ALTER TABLE places ADD COLUMN notes TEXT")
 
         # 舊的資料庫：把店家欄位搬到 places，再從 shared_items 移除
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(shared_items)")}
@@ -249,6 +255,63 @@ def save_preview(item_id: int, url: str):
     info = fetch_preview(url)
     if any(info.values()):
         update_row(item_id, **info)
+    if is_instagram(url):
+        save_photo(item_id, info.get("image_url"))
+
+
+# ======================= 貼文封面圖 =======================
+
+MAX_PHOTO_BYTES = 3_000_000
+_photo_failed: set = set()   # 這次啟動已經下載失敗過的貼文，不要一直重試
+
+
+def is_instagram(url: Optional[str]) -> bool:
+    return bool(url) and urllib.parse.urlsplit(url).netloc.lower().endswith("instagram.com")
+
+
+def photo_path(item_id: int) -> Path:
+    return PHOTO_DIR / f"{item_id}.jpg"
+
+
+def save_photo(item_id: int, image_url: Optional[str]) -> bool:
+    """
+    下載貼文封面圖存起來。IG 的圖片網址幾天後就會失效，所以存檔當下就要下載。
+    只收 IG：Threads 的預覽圖通常是作者大頭貼，不是店家照片（App 會顯示空白）。
+    """
+    if not image_url or not image_url.startswith("https://"):
+        return False
+    try:
+        with open_url(image_url, timeout=8) as resp:
+            if not resp.headers.get_content_type().startswith("image/"):
+                return False
+            data = resp.read(MAX_PHOTO_BYTES + 1)
+    except Exception:
+        return False
+    if not data or len(data) > MAX_PHOTO_BYTES:
+        return False
+    PHOTO_DIR.mkdir(exist_ok=True)
+    photo_path(item_id).write_bytes(data)
+    return True
+
+
+def ensure_photo(item_id: int) -> bool:
+    """還沒下載過照片（例如舊資料）：先用存的網址下載，網址過期就重新抓一次貼文拿新的網址"""
+    if photo_path(item_id).exists():
+        return True
+    if item_id in _photo_failed:
+        return False
+    item = get_row(item_id)
+    ok = False
+    if item and is_instagram(item["url"]):
+        ok = save_photo(item_id, item["image_url"])
+        if not ok:
+            fresh = fetch_preview(item["url"]).get("image_url")
+            if fresh:
+                update_row(item_id, image_url=fresh)
+                ok = save_photo(item_id, fresh)
+    if not ok:
+        _photo_failed.add(item_id)
+    return ok
 
 
 # ======================= Google Maps 連結 =======================
@@ -543,6 +606,7 @@ class PlaceUpdate(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     opening_hours: Optional[str] = None   # 營業時間，例如「11:30–21:00｜週一公休」
+    notes: Optional[str] = Field(default=None, max_length=2000)   # 使用者自己的筆記；送空字串＝清掉
 
     _check_category = field_validator("category")(check_category)
 
@@ -664,6 +728,7 @@ def delete_item(item_id: int):
         cur = conn.execute("DELETE FROM shared_items WHERE id = ?", (item_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "找不到這筆資料")
+    photo_path(item_id).unlink(missing_ok=True)   # 照片也一起刪
     return {"status": "deleted"}
 
 
@@ -695,6 +760,18 @@ def read_place(place_id: int):
     if not row:
         raise HTTPException(404, "找不到這家店")
     return row
+
+
+@app.get("/places/{place_id}/photo")
+def place_photo(place_id: int):
+    """這家店所屬貼文的封面圖（IG 才有；Threads、沒照片的回 404，App 顯示空白）"""
+    row = get_place(place_id)
+    if not row:
+        raise HTTPException(404, "找不到這家店")
+    if not ensure_photo(row["item_id"]):
+        raise HTTPException(404, "這篇貼文沒有照片")
+    return FileResponse(photo_path(row["item_id"]), media_type="image/jpeg",
+                        headers={"Cache-Control": "max-age=86400"})
 
 
 @app.patch("/places/{place_id}")

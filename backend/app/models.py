@@ -56,9 +56,11 @@ class Place(BaseModel):
 # ---------------------------------------------------------------------------
 
 class CurrentLocationStart(BaseModel):
+    """從某個座標出發：目前位置，或使用者自己選的任意地點（給 name，例如「新竹火車站」）"""
     type: Literal["current_location"]
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
+    name: Optional[str] = Field(default=None, max_length=60, description="起點名稱；沒給就是「目前位置」")
 
 
 class PlaceStart(BaseModel):

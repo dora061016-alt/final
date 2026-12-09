@@ -25,8 +25,8 @@ class Point:
         return f"{self.latitude},{self.longitude}"
 
     @classmethod
-    def current_location(cls, latitude: float, longitude: float) -> "Point":
-        return cls(id="current-location", name="目前位置",
+    def current_location(cls, latitude: float, longitude: float, name: Optional[str] = None) -> "Point":
+        return cls(id="current-location", name=(name or "").strip() or "目前位置",
                    latitude=latitude, longitude=longitude, is_current_location=True)
 
     def as_return_point(self) -> "Point":
