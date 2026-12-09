@@ -162,5 +162,5 @@ iPhone 設定 → 隱私權與安全性 → 最下面 **開發者模式** → �
 
 ## 還沒做的
 
-- **Share Extension**（在 IG 按分享 → 存進 App）：還沒有人做，現在只能用 `POST /import` 放資料
+- **Share Extension**（在 IG／脆按分享 → 存進 App）：程式碼寫好了，還沒在 Xcode 建立和測試，步驟見 [ShareExtension/README.md](ShareExtension/README.md)
 - **收藏清單**畫面：目前只有地圖與路線、待確認兩個分頁

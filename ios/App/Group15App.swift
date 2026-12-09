@@ -3,7 +3,8 @@
 // 下方分頁：
 //   地圖與路線（趙悅廷：ios/RoutePlanning/）
 //   待確認    （趙孔瑞屏：ios/Correction/）
-// 之後的畫面（收藏清單、Share Extension…）做好再加一個 .tabItem 就好。
+// 之後的畫面（收藏清單…）做好再加一個 .tabItem 就好。
+// 分享選單（Share Extension）是另一個 target，不在這裡：見 ios/ShareExtension/README.md
 //
 // ⚠️ 一個 App 只能有一個 @main：加入 Xcode 專案時，
 //    不要加 ios/RoutePlanning/RoutePlanningDemoApp.swift（那是單獨測試路線規劃用的）

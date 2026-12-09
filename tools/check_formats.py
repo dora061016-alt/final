@@ -173,7 +173,18 @@ try:
 
     # ------------------------------------------------------------ 3. App 讀資料
     structs = parse_swift([ROOT / "ios/RoutePlanning/APIClient.swift",
-                           ROOT / "ios/Correction/PlaceCorrectionView.swift"])
+                           ROOT / "ios/Correction/PlaceCorrectionView.swift",
+                           ROOT / "ios/ShareExtension/ShareViewController.swift"])
+
+    # Share Extension：照 Swift ImportBody 的編碼方式送一篇脆文，檢查回應，再刪掉（不影響後面的檢查）
+    encodable_keys_accepted("ImportBody", structs, "SharedItem", openapi)
+    r = requests.post(f"{B}/import", json={"url": "https://www.threads.com/@check/post/format-check",
+                                           "text": None, "source_app": "threads"})
+    if r.ok:
+        decode("POST import（Share Extension）", r.json(), "ImportResult", structs)
+        requests.delete(f"{B}/items/{r.json()['id']}")
+    else:
+        bad(f"POST import 失敗 {r.status_code}")
     decode("GET api/config", requests.get(f"{B}/api/config").json(), "AppConfig", structs)
     decode("GET api/categories", requests.get(f"{B}/api/categories").json(), "[Category]", structs)
     api_places = requests.get(f"{B}/api/places").json()

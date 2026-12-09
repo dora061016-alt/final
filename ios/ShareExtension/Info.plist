@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Share Extension 的設定（用這個檔取代 Xcode 自動產生的 ShareExtension/Info.plist）
+  - NSExtensionActivationRule：分享的內容有「一個網址」或「文字」時，分享選單才會出現我們的 App
+  - NSExtensionPrincipalClass：不用 storyboard，直接開 ShareViewController
+  - NSAppTransportSecurity / NSLocalNetworkUsageDescription：跟主 App 一樣，允許連到同一個 Wi-Fi 裡的後端（http）
+-->
+<plist version="1.0">
+<dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<key>NSExtensionActivationRule</key>
+			<dict>
+				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
+				<integer>1</integer>
+				<key>NSExtensionActivationSupportsText</key>
+				<true/>
+			</dict>
+		</dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+	</dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>把分享的貼文存到你電腦上的收藏後端</string>
+</dict>
+</plist>
