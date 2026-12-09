@@ -173,3 +173,47 @@ def test_route_can_start_from_a_named_custom_point(client):
 def test_instagram_media_url_has_no_play_button_version(url, expected):
     """reels 的預覽圖中間有播放鍵，改抓 /p/代碼/media/?size=l 的原圖"""
     assert backend.instagram_media_url(url) == expected
+
+
+# ---------- 收藏的路線 ----------
+
+ROUTE = {"points": [{"id": "current-location", "name": "目前位置"}], "stop_place_ids": [1, 2],
+         "stop_count": 2, "total_distance_text": "1.2 公里", "google_maps_links": [], "notes": []}
+REQUEST = {"start": {"type": "current_location", "latitude": 24.8, "longitude": 120.97},
+           "end": {"type": "auto"}, "place_ids": [1, 2], "optimize": True}
+
+
+@pytest.fixture
+def routes(client):
+    with backend.get_conn() as conn:
+        conn.execute("DELETE FROM saved_routes")
+    return client
+
+
+def test_save_route_into_folder_and_list_by_folder(routes):
+    saved = routes.post("/routes", json={"folder": " 宜蘭遊 ", "name": "Day1",
+                                         "request": REQUEST, "route": ROUTE}).json()
+    assert (saved["folder"], saved["name"]) == ("宜蘭遊", "Day1")      # 前後空白會去掉
+    assert saved["route"]["stop_place_ids"] == [1, 2]                 # 整條路線原樣存回來
+    routes.post("/routes", json={"folder": "宜蘭遊", "name": "Day2", "request": REQUEST, "route": ROUTE})
+    routes.post("/routes", json={"folder": "新竹美食", "name": "下午", "request": REQUEST, "route": ROUTE})
+
+    folders = routes.get("/routes/folders").json()
+    assert folders == [{"folder": "新竹美食", "count": 1}, {"folder": "宜蘭遊", "count": 2}]
+    names = [r["name"] for r in routes.get("/routes", params={"folder": "宜蘭遊"}).json()]
+    assert names == ["Day2", "Day1"]
+
+
+def test_rename_move_and_delete_route(routes):
+    saved = routes.post("/routes", json={"folder": "宜蘭遊", "name": "Day1",
+                                         "request": REQUEST, "route": ROUTE}).json()
+    moved = routes.patch(f"/routes/{saved['id']}", json={"name": "第一天", "folder": "宜蘭三天兩夜"}).json()
+    assert (moved["name"], moved["folder"]) == ("第一天", "宜蘭三天兩夜")
+    assert routes.delete(f"/routes/{saved['id']}").json() == {"status": "deleted"}
+    assert routes.get("/routes").json() == []
+    assert routes.delete(f"/routes/{saved['id']}").status_code == 404
+
+
+def test_route_name_and_folder_are_required(routes):
+    bad = routes.post("/routes", json={"folder": "  ", "name": "Day1", "request": REQUEST, "route": ROUTE})
+    assert bad.status_code == 422

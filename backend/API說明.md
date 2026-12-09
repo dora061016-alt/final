@@ -162,6 +162,23 @@ POST /api/routes/plan            規劃路線，回傳順序與 Google Maps 連�
 
 ---
 
+## 收藏的路線（App「路線規劃」分頁）
+
+路線規劃好之後可以收藏：取一個名稱（例如「Day1」），放進一個類別（例如「宜蘭遊」）。
+
+```
+GET    /routes/folders            所有類別和裡面有幾條路線：[{"folder": "宜蘭遊", "count": 2}]
+GET    /routes?folder=宜蘭遊       某個類別的路線（新的在前）；不加 folder 就是全部
+POST   /routes                    收藏：{"folder": "宜蘭遊", "name": "Day1", "request": {...}, "route": {...}}
+PATCH  /routes/{id}               改名稱或換類別：{"name": "第一天", "folder": "宜蘭三天兩夜"}
+DELETE /routes/{id}               取消收藏
+```
+
+- `request` 是規劃時送給 `/api/routes/plan` 的內容，`route` 是它回傳的結果；打開收藏時直接顯示 `route`，不用重算。
+- 類別不用先建立：收藏時填一個新的類別名稱就等於新增。名稱和類別最多 30 個字。
+
+---
+
 ## 全部 API
 
 | 方法 | 路徑 | 用途 |

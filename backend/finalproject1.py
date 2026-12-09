@@ -122,6 +122,17 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_places_item ON places(item_id)")
+        # 收藏的路線：資料夾（例如「宜蘭遊」）＋路線名稱（例如「Day1」），整條路線存成 JSON
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS saved_routes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                folder TEXT NOT NULL,      -- 路線的類別，例如「宜蘭遊」
+                name TEXT NOT NULL,        -- 路線名稱，例如「Day1」
+                request TEXT NOT NULL,     -- 規劃時的設定（起點、終點、地點），JSON
+                route TEXT NOT NULL,       -- 規劃結果（每一站、距離、Google Maps 連結），JSON
+                created_at TEXT
+            )
+        """)
 
         # 舊的資料庫沒有 opening_hours 欄位 → 補上（原本的資料不會動）
         place_cols = {r["name"] for r in conn.execute("PRAGMA table_info(places)")}
@@ -830,6 +841,89 @@ def delete_place(place_id: int):
         cur = conn.execute("DELETE FROM places WHERE id = ?", (place_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "找不到這家店")
+    return {"status": "deleted"}
+
+
+# ---------- 收藏的路線 ----------
+
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+
+
+class SavedRouteIn(BaseModel):
+    folder: ShortName          # 類別，例如「宜蘭遊」；沒有這個類別就等於新增
+    name: ShortName            # 路線名稱，例如「Day1」
+    request: dict              # App 規劃時送出的設定（PlanRequest）
+    route: dict                # 規劃結果（PlannedRoute），打開收藏時直接顯示，不用重算
+
+
+class SavedRouteUpdate(BaseModel):
+    folder: Optional[ShortName] = None
+    name: Optional[ShortName] = None
+
+
+def saved_route_row(row) -> dict:
+    return {
+        "id": row["id"], "folder": row["folder"], "name": row["name"],
+        "request": json.loads(row["request"]), "route": json.loads(row["route"]),
+        "created_at": row["created_at"],
+    }
+
+
+@app.get("/routes")
+def list_routes(folder: Optional[str] = None):
+    """收藏的路線（新的在前）；folder=宜蘭遊 只列這個類別"""
+    sql, args = "SELECT * FROM saved_routes", ()
+    if folder:
+        sql, args = sql + " WHERE folder = ?", (folder,)
+    with get_conn() as conn:
+        rows = conn.execute(sql + " ORDER BY id DESC", args).fetchall()
+    return [saved_route_row(r) for r in rows]
+
+
+@app.get("/routes/folders")
+def list_route_folders():
+    """所有類別和裡面有幾條路線（最近用過的類別在前），收藏時讓使用者選"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT folder, COUNT(*) AS count, MAX(id) AS last FROM saved_routes "
+            "GROUP BY folder ORDER BY last DESC"
+        ).fetchall()
+    return [{"folder": r["folder"], "count": r["count"]} for r in rows]
+
+
+@app.post("/routes")
+def save_route(body: SavedRouteIn):
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO saved_routes (folder, name, request, route, created_at) VALUES (?, ?, ?, ?, ?)",
+            (body.folder, body.name, json.dumps(body.request, ensure_ascii=False),
+             json.dumps(body.route, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")),
+        )
+        row = conn.execute("SELECT * FROM saved_routes WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return saved_route_row(row)
+
+
+@app.patch("/routes/{route_id}")
+def update_route(route_id: int, update: SavedRouteUpdate):
+    """改路線名稱，或移到別的類別"""
+    fields = update.model_dump(exclude_none=True)
+    if not fields:
+        raise HTTPException(400, "沒有要更新的欄位")
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE saved_routes SET {sets} WHERE id = ?", (*fields.values(), route_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "找不到這條路線")
+        row = conn.execute("SELECT * FROM saved_routes WHERE id = ?", (route_id,)).fetchone()
+    return saved_route_row(row)
+
+
+@app.delete("/routes/{route_id}")
+def delete_route(route_id: int):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM saved_routes WHERE id = ?", (route_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "找不到這條路線")
     return {"status": "deleted"}
 
 
