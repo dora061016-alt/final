@@ -52,6 +52,9 @@ IG_PREFIXES = [
 ]
 
 
+THREADS_TITLE_RE = re.compile(r"\(@[\w.]+\)\s*(?:on Threads|在 Threads|於 Threads)", re.I)
+
+
 def strip_ig_prefix(s: str | None) -> str:
     if not s:
         return ""
@@ -71,6 +74,9 @@ def item_to_post(item: dict) -> dict:
 
     # og:title 常常就是內文開頭,重複的就不要再放一次
     if title and description and (title in description or description.startswith(title[:30])):
+        title = ""
+    # Threads 的標題是「帳號名稱 (@帳號) on Threads」,只有帳號、沒有店家資訊
+    if title and THREADS_TITLE_RE.search(title):
         title = ""
 
     caption = "\n".join(x for x in [description, shared_text] if x)

@@ -257,8 +257,10 @@ GENERIC_HASHTAG_WORDS = [
 ADDRESS_RE = re.compile(
     r"(?:[一-鿿]{2}[市縣])?(?:[一-鿿]{1,3}[區鄉鎮])?"
     r"[一-鿿]{1,6}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?"
-    r"(?:\d+巷)?(?:\d+弄)?(?:\d+(?:之\d+)?號)?"
+    r"(?:\d+巷)?(?:\d+弄)?(?:\d+(?:[-之]\d+)?號)?"     # 號:12號、12之1號、33-49號
 )
+# 只有縣市、行政區(例如「📍新竹市·東區」),不是店名也不是完整地址
+AREA_ONLY_RE = re.compile(r"^(?:[一-鿿]{2}[市縣])?\s*[·・,，、/\s]?\s*(?:[一-鿿]{1,3}[區鄉鎮市])?$")
 CITY_RE = re.compile(r"([一-鿿]{2}[市縣])")
 DISTRICT_RE = re.compile(r"(?:[市縣])?([一-鿿]{1,2}區)")
 
@@ -426,6 +428,8 @@ def _extract_marked_places(caption: str) -> list[dict]:
                 if current is not None and not current["address"]:
                     current["address"] = value[addr.start():].strip()
                     current["lines"].append(line)
+            elif AREA_ONLY_RE.match(value.strip()):
+                pass  # 「📍新竹市·東區」:只是地區,不當店名(地區之後由整篇貼文判斷)
             elif current is None or current["address"]:
                 start(value, line)  # 「📍好滴咖啡」:📍 後面是店名
             continue
