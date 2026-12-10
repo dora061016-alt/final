@@ -289,3 +289,18 @@ def test_custom_start_is_included_in_google_maps_link(client):
     del body["start"]["name"]
     url = client.post("/api/routes/plan", json=body).json()["google_maps_links"][0]["url"]
     assert "origin=" not in url
+
+
+def test_rename_route_folder(routes):
+    for name in ("Day1", "Day2"):
+        routes.post("/routes", json={"folder": "宜蘭遊", "name": name, "request": REQUEST, "route": ROUTE})
+    routes.post("/routes", json={"folder": "新竹", "name": "下午", "request": REQUEST, "route": ROUTE})
+
+    renamed = routes.post("/routes/folders/rename", json={"old": "宜蘭遊", "new": "宜蘭三天兩夜"}).json()
+    assert renamed == {"folder": "宜蘭三天兩夜", "count": 2}          # 類別裡的路線全部一起改
+    assert {f["folder"] for f in routes.get("/routes/folders").json()} == {"宜蘭三天兩夜", "新竹"}
+
+    # 改成已經有的類別 → 合併
+    routes.post("/routes/folders/rename", json={"old": "新竹", "new": "宜蘭三天兩夜"})
+    assert routes.get("/routes/folders").json() == [{"folder": "宜蘭三天兩夜", "count": 3}]
+    assert routes.post("/routes/folders/rename", json={"old": "不存在", "new": "x"}).status_code == 404

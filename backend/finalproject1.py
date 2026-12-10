@@ -959,6 +959,24 @@ def list_route_folders():
     return [{"folder": r["folder"], "count": r["count"]} for r in rows]
 
 
+class FolderRename(BaseModel):
+    old: ShortName
+    new: ShortName
+
+
+@app.post("/routes/folders/rename")
+def rename_route_folder(body: FolderRename):
+    """
+    類別改名：這個類別裡的路線全部一起改。
+    新名稱跟另一個類別一樣的話，兩個類別會合併成一個。
+    """
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE saved_routes SET folder = ? WHERE folder = ?", (body.new, body.old))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "找不到這個類別")
+    return {"folder": body.new, "count": cur.rowcount}
+
+
 @app.post("/routes")
 def save_route(body: SavedRouteIn):
     with get_conn() as conn:
