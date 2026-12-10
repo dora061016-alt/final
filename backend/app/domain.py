@@ -26,8 +26,14 @@ class Point:
 
     @classmethod
     def current_location(cls, latitude: float, longitude: float, name: Optional[str] = None) -> "Point":
-        return cls(id="current-location", name=(name or "").strip() or "目前位置",
-                   latitude=latitude, longitude=longitude, is_current_location=True)
+        """
+        起點：目前位置，或使用者自己選的地點（有 name，例如「新竹火車站」）。
+        自己選的地點不是「目前位置」：Google Maps 連結要帶上起點，
+        不然別人打開分享的路線時，會從他自己的位置出發。
+        """
+        custom = (name or "").strip()
+        return cls(id="current-location", name=custom or "目前位置",
+                   latitude=latitude, longitude=longitude, is_current_location=not custom)
 
     def as_return_point(self) -> "Point":
         """「回到起點」用：同一個位置，但 id 不同"""

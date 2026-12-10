@@ -276,3 +276,16 @@ def test_same_branch_with_different_name_is_not_saved_twice(client):
         {"name": "飴棠 黑糖·豆花·仙草·鮮奶凍-光復店", "category": "其他", "lat": 24.7838, "lng": 120.9927}]})
     again = client.post("/places", json={"name": "飴棠", "category": "其他", "lat": 24.78381, "lng": 120.99271}).json()
     assert again["status"] == "already_saved"
+
+
+def test_custom_start_is_included_in_google_maps_link(client):
+    """自己選的起點（例如新竹火車站）要帶進 Google Maps 連結；真的目前位置不帶（用手機定位）"""
+    places = client.get("/api/places").json()
+    ids = [p["id"] for p in places if p["selectable"]][:2]
+    body = {"start": {"type": "current_location", "latitude": 24.8016, "longitude": 120.9716, "name": "新竹火車站"},
+            "end": {"type": "auto"}, "place_ids": ids, "optimize": True}
+    url = client.post("/api/routes/plan", json=body).json()["google_maps_links"][0]["url"]
+    assert "origin=24.8016%2C120.9716" in url
+    del body["start"]["name"]
+    url = client.post("/api/routes/plan", json=body).json()["google_maps_links"][0]["url"]
+    assert "origin=" not in url
