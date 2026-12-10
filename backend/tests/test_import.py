@@ -304,3 +304,16 @@ def test_rename_route_folder(routes):
     routes.post("/routes/folders/rename", json={"old": "新竹", "new": "宜蘭三天兩夜"})
     assert routes.get("/routes/folders").json() == [{"folder": "宜蘭三天兩夜", "count": 3}]
     assert routes.post("/routes/folders/rename", json={"old": "不存在", "new": "x"}).status_code == 404
+
+
+def test_delete_route_folder(routes, client):
+    for name in ("Day1", "Day2"):
+        routes.post("/routes", json={"folder": "宜蘭遊", "name": name, "request": REQUEST, "route": ROUTE})
+    routes.post("/routes", json={"folder": "新竹", "name": "下午", "request": REQUEST, "route": ROUTE})
+    places_before = client.get("/places").json()
+
+    deleted = routes.post("/routes/folders/delete", json={"folder": "宜蘭遊"}).json()
+    assert deleted == {"status": "deleted", "count": 2}            # 類別裡的路線一起刪
+    assert routes.get("/routes/folders").json() == [{"folder": "新竹", "count": 1}]
+    assert client.get("/places").json() == places_before          # 收藏的地點不受影響
+    assert routes.post("/routes/folders/delete", json={"folder": "宜蘭遊"}).status_code == 404

@@ -977,6 +977,20 @@ def rename_route_folder(body: FolderRename):
     return {"folder": body.new, "count": cur.rowcount}
 
 
+class FolderDelete(BaseModel):
+    folder: ShortName
+
+
+@app.post("/routes/folders/delete")
+def delete_route_folder(body: FolderDelete):
+    """刪除整個類別：裡面的路線一起刪（收藏的地點不受影響）"""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM saved_routes WHERE folder = ?", (body.folder,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "找不到這個類別")
+    return {"status": "deleted", "count": cur.rowcount}
+
+
 @app.post("/routes")
 def save_route(body: SavedRouteIn):
     with get_conn() as conn:
