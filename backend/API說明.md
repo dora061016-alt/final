@@ -199,7 +199,7 @@ DELETE /routes/{id}               取消收藏
 | GET | `/api/config` | 路線規劃：設定值 |
 | GET | `/api/categories` | 路線規劃：6 個分類（含顏色） |
 | GET | `/api/places` | 路線規劃：店家清單（轉換後的格式） |
-| GET | `/api/places/search?q=` | 搜尋店家（貼文內文、相關詞，例如 生魚片 → 刺身、漁港），欄位同上，多 `score`、`match_reason` |
+| GET | `/api/places/search?q=` | 搜尋店家（貼文內文、相關詞，例如 生魚片 → 刺身、漁港），欄位同上，多 `score`、`match_reason`。有 Gemini 金鑰（`GEMINI_API_KEY` 或 backend/.env）時，關鍵字找不到但意思相近的店會接在後面，`match_reason` 是「意思相近」 |
 | POST | `/api/routes/plan` | 路線規劃：排出順序、產生 Google Maps 連結 |
 
 ---

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
-from . import config, google_maps, planner
+from . import config, google_maps, planner, semantic
 from .domain import PlannedRoute, Point
 from .geo import format_distance
 from .models import (
@@ -55,7 +55,10 @@ class RouteService:
     def search_places(self, query: str) -> list[PlaceSearchOut]:
         """關鍵字搜尋，結果照相關程度排序（店名 > 分類 > 地址 > 貼文；同義詞分數較低）"""
         places = {p.id: p for p in self.list_places()}
-        hits = search(self.repository.get_search_docs(), query)
+        docs = self.repository.get_search_docs()
+        hits = search(docs, query)
+        # 關鍵字找不到、但意思相近的店，接在後面（有 Gemini 金鑰才會有）
+        hits += semantic.similar(docs, query, semantic.cache_path(), exclude={h.place_id for h in hits})
         return [
             PlaceSearchOut(**places[h.place_id].model_dump(), score=h.score, match_reason=h.reason)
             for h in hits if h.place_id in places
