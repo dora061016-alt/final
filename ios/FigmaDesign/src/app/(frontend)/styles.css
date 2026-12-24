@@ -1,0 +1,113 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800;900&family=Noto+Serif+TC:wght@700;800&family=Playfair+Display:wght@700;800&family=Plus+Jakarta+Sans:wght@400..800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-ios: "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
+  --font-jakarta: "Plus Jakarta Sans", "PingFang TC", "Noto Sans TC", sans-serif;
+  --font-app: var(--font-jakarta);
+  --font-display: "Playfair Display", "Noto Serif TC", "Songti TC", Georgia, serif;
+  --color-app-brand: #69699F;
+  --color-app-action: #69699F;
+  --color-app-action-dark: #555583;
+  --color-app-action-hover: #555583;
+  --color-app-accent: #C8C3E1;
+  --color-app-wisteria: #958BCA;
+  --color-app-wisteria-gray: #6E74A4;
+  --color-app-accent-ink: #343255;
+  --color-app-tint: #EEEBF7;
+  --color-app-canvas: #F8F7FB;
+  --color-app-surface: #ffffff;
+  --color-app-line: #E7E4F0;
+  --color-app-muted: #575471;
+  --color-app-ink: #25243A;
+  --color-app-frame: #25243A;
+  --color-app-toast: #25243A;
+  --color-app-start: #34c759;
+  --color-app-end: #ff3b30;
+  --text-app-title: 32px;
+  --text-app-title--line-height: 40px;
+  --text-app-body: 16px;
+  --text-app-body--line-height: 24px;
+  --text-app-caption: 14px;
+  --text-app-caption--line-height: 20px;
+  --radius-app-card: 22px;
+  --shadow-app-card: 0 3px 12px #34325512;
+}
+
+@layer base {
+  [data-typeface="system"] { --font-app: var(--font-ios); }
+  [data-appearance="light"] {
+    color-scheme: light;
+    --map-land: #f6f5f8;
+    --map-park: #dbeccb;
+    --map-road: #d2d6e4;
+    --map-street: #fff;
+    --map-outline: #eae8ef;
+    --map-label: #505669;
+  }
+  [data-appearance="dark"] {
+    color-scheme: dark;
+    --color-app-action-dark: #DDD6FF;
+    --color-app-action-hover: #5B508E;
+    --color-app-accent: #383052;
+    --color-app-accent-ink: #E6DEFF;
+    --color-app-tint: #302941;
+    --color-app-canvas: #171421;
+    --color-app-surface: #211C30;
+    --color-app-line: #433952;
+    --color-app-muted: #C2B8D5;
+    --color-app-ink: #F7F1FF;
+    --color-app-frame: #0D0B14;
+    --color-app-toast: #393051;
+    --shadow-app-card: 0 3px 12px #08061055;
+    --map-sea: #1D263B;
+    --map-shore: #263247;
+    --map-land: #344046;
+    --map-park: #344B45;
+    --map-waterway: #364D65;
+    --map-street: #4C555F;
+    --map-road: #697388;
+    --map-highway: #918470;
+    --map-outline: #3C4953;
+    --map-label: #E8EAF4;
+    --map-rail: #87939F;
+    --map-route: #C8B8FF;
+    --map-route-edge: #231D33;
+  }
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  button:not(:disabled) { cursor: pointer; }
+  :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.figma-custom-code-fragment {
+  display: contents;
+}
+
+.figma-bypass-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2147483647;
+  transform: translateY(-150%);
+  border-radius: 6px;
+  background: #111827;
+  color: #fff;
+  padding: 8px 12px;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.figma-bypass-link:focus {
+  transform: translateY(0);
+}
