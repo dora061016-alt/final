@@ -398,3 +398,14 @@ def test_deleting_place_removes_its_journal_photos(client):
     assert folder.exists()
     client.delete(f"/places/{place_id}")
     assert not folder.exists()
+
+
+def test_cover_falls_back_to_own_journal_photo(client):
+    place_id = new_place(client)                       # 手動新增，沒有貼文封面
+    assert client.get(f"/places/{place_id}/photo").status_code == 404
+    photo_id = upload(client, place_id).json()["id"]
+    cover = client.get(f"/places/{place_id}/photo")
+    assert cover.status_code == 200 and cover.content == JPEG
+    assert client.get(f"/places/{place_id}/photo", params={"own_only": True}).content == JPEG
+    client.delete(f"/places/{place_id}/journal-photos/{photo_id}")
+    assert client.get(f"/places/{place_id}/photo").status_code == 404

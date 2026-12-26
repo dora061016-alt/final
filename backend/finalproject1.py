@@ -970,15 +970,27 @@ def _remove_journal_photos(place_ids) -> None:
 
 
 @app.get("/places/{place_id}/photo")
-def place_photo(place_id: int):
-    """這家店所屬貼文的封面圖（IG 才有；Threads、沒照片的回 404，App 顯示空白）"""
+def place_photo(place_id: int, own_only: bool = False):
+    """
+    這家店的封面圖：
+    1. 所屬貼文的封面（IG 才有）
+    2. 沒有的話，用使用者自己上傳的第一張旅遊紀錄照片
+    own_only=true：只看自己上傳的（合輯貼文好幾家共用一張封面，App 不用那張）
+    都沒有 → 404，App 顯示空白
+    """
     row = get_place(place_id)
     if not row:
         raise HTTPException(404, "找不到這家店")
-    if not ensure_photo(row["item_id"]):
-        raise HTTPException(404, "這篇貼文沒有照片")
-    return FileResponse(photo_path(row["item_id"]), media_type="image/jpeg",
-                        headers={"Cache-Control": "max-age=86400"})
+    if not own_only and ensure_photo(row["item_id"]):
+        return FileResponse(photo_path(row["item_id"]), media_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+    folder = journal_dir(place_id)
+    files = sorted((f for f in folder.glob("*.jpg") if _PHOTO_ID.match(f.stem)),
+                   key=lambda f: f.stat().st_mtime) if folder.exists() else []
+    if files:
+        # 自己的照片可能會刪掉或換 → 不讓手機暫存
+        return FileResponse(files[0], media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+    raise HTTPException(404, "這篇貼文沒有照片")
 
 
 @app.patch("/places/{place_id}")
