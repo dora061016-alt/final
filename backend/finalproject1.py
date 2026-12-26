@@ -637,6 +637,36 @@ class PlaceUpdate(BaseModel):
     _check_category = field_validator("category")(check_category)
 
 
+IG_CODE = re.compile(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)")
+
+
+def ig_code(url: Optional[str]) -> Optional[str]:
+    """IG 同一篇貼文可能是 /p/、/reel/、/reels/、/tv/，有沒有 www 都一樣 → 用代碼比"""
+    if not url or "instagram.com" not in urllib.parse.urlsplit(url).netloc.lower():
+        return None
+    m = IG_CODE.search(urllib.parse.urlsplit(url).path)
+    return m.group(1) if m else None
+
+
+def find_same_post(conn, url: Optional[str]):
+    """找之前存過的同一篇貼文（先比完整網址，IG 再比貼文代碼）"""
+    if not url:
+        return None
+    row = conn.execute("SELECT id, ai_status FROM shared_items WHERE url = ?", (url,)).fetchone()
+    if row:
+        return row
+    code = ig_code(url)
+    if not code:
+        return None
+    for row in conn.execute(
+        "SELECT id, url, ai_status FROM shared_items WHERE url LIKE ? ORDER BY id",
+        (f"%instagram.com%{code}%",),
+    ):
+        if ig_code(row["url"]) == code:
+            return row
+    return None
+
+
 @app.post("/import")
 def import_item(item: SharedItem, background: BackgroundTasks):
     """Share Extension 用 URLSession POST 到這裡"""
@@ -645,15 +675,14 @@ def import_item(item: SharedItem, background: BackgroundTasks):
 
     url = clean_url(item.url)
     with get_conn() as conn:
-        old = None
-        if url:
-            old = conn.execute("SELECT id FROM shared_items WHERE url = ?", (url,)).fetchone()
+        old = find_same_post(conn, url)
         if old:
             item_id = old["id"]
             has_places = conn.execute(
                 "SELECT 1 FROM places WHERE item_id = ? LIMIT 1", (item_id,)
             ).fetchone()
-            if has_places:
+            # 有店家、或還在處理中（AI 還沒跑完 / 在「待確認」等使用者）→ 就是存過了
+            if has_places or old["ai_status"] in (None, "failed"):
                 return {"id": item_id, "status": "already_saved"}
             # 之前存過，但底下的店家都被刪光了 → 當成重新分享：清掉 AI 結果，整篇重跑
             conn.execute(

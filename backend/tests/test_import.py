@@ -82,6 +82,31 @@ def test_resharing_after_deleting_all_places_runs_again(client):
     assert [i["id"] for i in pending] == [first["id"]]
 
 
+def test_sharing_again_while_ai_is_still_working_says_already_saved(client):
+    first = share(client, "https://www.instagram.com/reel/ABC123/")
+    again = share(client, "https://www.instagram.com/reel/ABC123/?igsh=zzz")
+    assert again == {"id": first["id"], "status": "already_saved"}
+    assert len(client.get("/items").json()) == 1
+
+
+def test_sharing_again_while_waiting_in_review_says_already_saved(client):
+    first = share(client, "https://www.instagram.com/reel/ABC123/")
+    client.patch(f"/items/{first['id']}", json={"ai_status": "failed"})
+    again = share(client, "https://www.instagram.com/reel/ABC123/")
+    assert again == {"id": first["id"], "status": "already_saved"}
+
+
+def test_same_reel_with_different_link_styles_is_recognised(client):
+    first = share(client, "https://www.instagram.com/reel/ABC123/")
+    for url in ["https://instagram.com/reels/ABC123/",
+                "https://www.instagram.com/p/ABC123/?img_index=1",
+                "https://m.instagram.com/reel/ABC123"]:
+        assert share(client, url) == {"id": first["id"], "status": "already_saved"}
+    # 代碼不同 = 不同貼文
+    other = share(client, "https://www.instagram.com/reel/ABC1234/")
+    assert other["status"] == "saved" and other["id"] != first["id"]
+
+
 # ---------- 找座標交給 App ----------
 
 def test_without_google_key_new_places_go_to_the_app_for_apple_maps(client):
