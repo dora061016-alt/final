@@ -136,7 +136,7 @@ class SQLitePlaceRepository:
         conn.row_factory = self._sqlite3.Row
         try:
             rows = conn.execute(
-                "SELECT p.id, p.name, p.category, p.lat, p.lng, p.address, p.opening_hours, s.url AS post_url "
+                "SELECT p.id, p.name, p.category, p.lat, p.lng, p.address, p.area, p.opening_hours, s.url AS post_url "
                 "FROM places p JOIN shared_items s ON s.id = p.item_id ORDER BY p.id"
             ).fetchall()
         finally:
@@ -149,6 +149,7 @@ class SQLitePlaceRepository:
                 latitude=r["lat"],
                 longitude=r["lng"],
                 address=r["address"],
+                area=r["area"],
                 source_url=r["post_url"],
                 opening_hours=r["opening_hours"],
             )

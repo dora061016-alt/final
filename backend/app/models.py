@@ -34,6 +34,7 @@ class Place(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     address: Optional[str] = None
+    area: Optional[str] = Field(default=None, description="地區，例如「新竹市東區」（AI 從貼文抓的或使用者填的）")
     source_url: Optional[str] = None
     opening_hours: Optional[str] = Field(default=None, description="營業時間（AI 從貼文抓的），例如「11:30–21:00｜週一公休」")
 
