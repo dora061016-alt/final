@@ -317,3 +317,59 @@ def test_delete_route_folder(routes, client):
     assert routes.get("/routes/folders").json() == [{"folder": "新竹", "count": 1}]
     assert client.get("/places").json() == places_before          # 收藏的地點不受影響
     assert routes.post("/routes/folders/delete", json={"folder": "宜蘭遊"}).status_code == 404
+
+
+# ---------- 旅遊紀錄的照片 ----------
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100   # 假的 JPEG（開頭對就好）
+
+
+def new_place(client):
+    body = {"name": "照片測試店", "category": "咖啡廳", "lat": 24.8, "lng": 120.97}
+    return client.post("/places", json=body).json()["place"]["id"]
+
+
+def upload(client, place_id, data=JPEG):
+    return client.post(f"/places/{place_id}/journal-photos", content=data,
+                       headers={"Content-Type": "image/jpeg"})
+
+
+def test_journal_photo_upload_list_read_delete(client):
+    place_id = new_place(client)
+    assert client.get(f"/places/{place_id}/journal-photos").json() == []
+
+    photo_id = upload(client, place_id).json()["id"]
+    photos = client.get(f"/places/{place_id}/journal-photos").json()
+    assert [p["id"] for p in photos] == [photo_id]
+
+    image = client.get(f"/places/{place_id}/journal-photos/{photo_id}")
+    assert image.status_code == 200 and image.content == JPEG
+
+    assert client.delete(f"/places/{place_id}/journal-photos/{photo_id}").status_code == 200
+    assert client.get(f"/places/{place_id}/journal-photos").json() == []
+    assert client.get(f"/places/{place_id}/journal-photos/{photo_id}").status_code == 404
+
+
+def test_journal_photo_rejects_bad_uploads(client):
+    place_id = new_place(client)
+    assert upload(client, place_id, b"").status_code == 400
+    assert upload(client, place_id, b"GIF89a....").status_code == 415           # 不是 JPEG
+    assert upload(client, place_id, b"\xff\xd8" + b"0" * (10 * 1024 * 1024)).status_code == 413
+    assert upload(client, 999999).status_code == 404                            # 沒有這家店
+    assert client.get(f"/places/{place_id}/journal-photos/..%2F..%2Fplaces").status_code == 404
+
+
+def test_journal_photos_max_eight_per_place(client):
+    place_id = new_place(client)
+    for _ in range(8):
+        assert upload(client, place_id).status_code == 201
+    assert upload(client, place_id).status_code == 409
+
+
+def test_deleting_place_removes_its_journal_photos(client):
+    place_id = new_place(client)
+    upload(client, place_id)
+    folder = backend.journal_dir(place_id)
+    assert folder.exists()
+    client.delete(f"/places/{place_id}")
+    assert not folder.exists()

@@ -194,6 +194,10 @@ DELETE /routes/{id}               取消收藏
 | PATCH | `/places/{id}` | 更新 `name` `area` `address` `category` `lat` `lng` `opening_hours` |
 | POST | `/places/{id}/geocode` | 要求重查座標 |
 | DELETE | `/places/{id}` | 刪除店家 |
+| GET | `/places/{id}/journal-photos` | 旅遊紀錄的照片清單（`id`、`created_at`，舊的在前） |
+| POST | `/places/{id}/journal-photos` | 上傳一張照片：body 直接放 JPEG 檔（`Content-Type: image/jpeg`），每張最多 10 MB、一家店最多 8 張 |
+| GET | `/places/{id}/journal-photos/{photo_id}` | 讀一張照片（JPEG） |
+| DELETE | `/places/{id}/journal-photos/{photo_id}` | 刪一張照片（刪店家時照片也會一起刪） |
 | GET | `/preview?url=...` | 測試：看連結能抓到什麼網頁資訊 |
 | GET | `/geocode?q=...` | 測試：看某個店名查得到什麼座標 |
 | GET | `/api/config` | 路線規劃：設定值 |

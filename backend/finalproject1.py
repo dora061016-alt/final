@@ -40,13 +40,14 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+import uuid
 import urllib.request
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -815,10 +816,12 @@ def save_place_from_map(body: MapPlaceIn):
 def delete_item(item_id: int):
     """刪除一篇貼文，底下的店家也會一起刪除"""
     with get_conn() as conn:
+        place_ids = [r["id"] for r in conn.execute("SELECT id FROM places WHERE item_id = ?", (item_id,))]
         cur = conn.execute("DELETE FROM shared_items WHERE id = ?", (item_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "找不到這筆資料")
     photo_path(item_id).unlink(missing_ok=True)   # 照片也一起刪
+    _remove_journal_photos(place_ids)
     return {"status": "deleted"}
 
 
@@ -850,6 +853,91 @@ def read_place(place_id: int):
     if not row:
         raise HTTPException(404, "找不到這家店")
     return row
+
+
+# ---------- 旅遊紀錄的照片（使用者自己上傳） ----------
+# 存在 photos/journal/{店家 id}/{照片 id}.jpg，不用資料庫：資料夾裡有哪些檔案就是哪些照片。
+# App 直接把 JPEG 檔放在 body 送來（Content-Type: image/jpeg），不用另外裝上傳檔案的套件。
+
+JOURNAL_DIR = PHOTO_DIR / "journal"
+JOURNAL_MAX_BYTES = 10 * 1024 * 1024   # 一張最多 10 MB（App 會先縮小，通常不到 1 MB）
+JOURNAL_MAX_PHOTOS = 8                 # 一家店最多 8 張
+_PHOTO_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def journal_dir(place_id: int) -> Path:
+    return JOURNAL_DIR / str(place_id)
+
+
+def journal_photo_path(place_id: int, photo_id: str) -> Path:
+    if not _PHOTO_ID.match(photo_id):       # 只接受自己產生的 id，避免 ../ 之類的路徑
+        raise HTTPException(404, "找不到這張照片")
+    return journal_dir(place_id) / f"{photo_id}.jpg"
+
+
+def _require_place(place_id: int) -> None:
+    if not get_place(place_id):
+        raise HTTPException(404, "找不到這家店")
+
+
+@app.get("/places/{place_id}/journal-photos")
+def list_journal_photos(place_id: int):
+    """這家店的旅遊紀錄照片，舊的在前"""
+    _require_place(place_id)
+    folder = journal_dir(place_id)
+    files = sorted(folder.glob("*.jpg"), key=lambda f: f.stat().st_mtime) if folder.exists() else []
+    return [
+        {"id": f.stem, "created_at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds")}
+        for f in files if _PHOTO_ID.match(f.stem)
+    ]
+
+
+@app.post("/places/{place_id}/journal-photos", status_code=201)
+async def upload_journal_photo(place_id: int, request: Request):
+    """上傳一張照片（body 是 JPEG 檔本身）"""
+    _require_place(place_id)
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "沒有收到照片")
+    if len(data) > JOURNAL_MAX_BYTES:
+        raise HTTPException(413, "照片太大了（最多 10 MB）")
+    if not data.startswith(b"\xff\xd8"):    # JPEG 檔開頭一定是 FF D8
+        raise HTTPException(415, "只接受 JPEG 照片")
+    folder = journal_dir(place_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    if len(list(folder.glob("*.jpg"))) >= JOURNAL_MAX_PHOTOS:
+        raise HTTPException(409, f"一家店最多 {JOURNAL_MAX_PHOTOS} 張照片")
+    photo_id = uuid.uuid4().hex
+    (folder / f"{photo_id}.jpg").write_bytes(data)
+    return {"id": photo_id}
+
+
+@app.get("/places/{place_id}/journal-photos/{photo_id}")
+def read_journal_photo(place_id: int, photo_id: str):
+    path = journal_photo_path(place_id, photo_id)
+    if not path.exists():
+        raise HTTPException(404, "找不到這張照片")
+    # 照片 id 不會重複使用，可以放心讓手機暫存
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=31536000"})
+
+
+@app.delete("/places/{place_id}/journal-photos/{photo_id}")
+def delete_journal_photo(place_id: int, photo_id: str):
+    path = journal_photo_path(place_id, photo_id)
+    if not path.exists():
+        raise HTTPException(404, "找不到這張照片")
+    path.unlink()
+    return {"status": "deleted"}
+
+
+def _remove_journal_photos(place_ids) -> None:
+    """店家刪掉時，旅遊紀錄的照片也一起刪"""
+    for place_id in place_ids:
+        folder = journal_dir(place_id)
+        if folder.exists():
+            for f in folder.glob("*"):
+                f.unlink(missing_ok=True)
+            folder.rmdir()
 
 
 @app.get("/places/{place_id}/photo")
@@ -907,6 +995,7 @@ def delete_place(place_id: int):
         cur = conn.execute("DELETE FROM places WHERE id = ?", (place_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "找不到這家店")
+    _remove_journal_photos([place_id])
     return {"status": "deleted"}
 
 
